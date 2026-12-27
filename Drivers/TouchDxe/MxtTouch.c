@@ -247,19 +247,23 @@ MxtProbe (
 
   //
   // T9: [9] ORIENT (bit 0 swaps X/Y), [18-19] XRANGE, [20-21] YRANGE.
+  // When SWITCHXY (bit 0) is set, the chip swaps X and Y in hardware, so
+  // reported X has range YRANGE and reported Y has range XRANGE.
   //
-  mXRange = T9[18] | ((UINT16)T9[19] << 8);
-  mYRange = T9[20] | ((UINT16)T9[21] << 8);
   if ((T9[9] & BIT0) != 0) {
+    mXRange    = T9[20] | ((UINT16)T9[21] << 8);
+    mYRange    = T9[18] | ((UINT16)T9[19] << 8);
     mXDropBits = ((T9[21] & 0xC) == 0) ? 2 : 0;
     mYDropBits = ((T9[19] & 0xC) == 0) ? 2 : 0;
   } else {
+    mXRange    = T9[18] | ((UINT16)T9[19] << 8);
+    mYRange    = T9[20] | ((UINT16)T9[21] << 8);
     mXDropBits = ((T9[19] & 0xC) == 0) ? 2 : 0;
     mYDropBits = ((T9[21] & 0xC) == 0) ? 2 : 0;
   }
 
-  DEBUG ((DEBUG_INFO, "mXT: T5 @0x%x (%u bytes), T9 @0x%x report %u, ctrl 0x%02x, range %ux%u\n",
-          mMsgAddr, mMsgSize, T9Addr, mT9FirstReport, T9[0], mXRange + 1, mYRange + 1));
+  DEBUG ((DEBUG_INFO, "mXT: T5 @0x%x (%u bytes), T9 @0x%x report %u, ctrl 0x%02x orient 0x%02x, range %ux%u\n",
+          mMsgAddr, mMsgSize, T9Addr, mT9FirstReport, T9[0], T9[9], mXRange + 1, mYRange + 1));
   return EFI_SUCCESS;
 }
 
