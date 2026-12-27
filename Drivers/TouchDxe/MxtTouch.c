@@ -24,7 +24,11 @@
 #include "TouchDxe.h"
 
 #define MXT_I2C_BUS   3
+#ifdef BOARD_I9100
+#define MXT_I2C_ADDR  0x4A
+#else
 #define MXT_I2C_ADDR  0x4C
+#endif
 
 #define MXT_LDO_GPIO  EXYNOS_GPIO (EXYNOS_GPIO_BANK_GPL0, 3)
 #define MXT_CHG_GPIO  EXYNOS_GPIO (EXYNOS_GPIO_BANK_GPX0, 4)

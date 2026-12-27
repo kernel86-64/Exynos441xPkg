@@ -31,6 +31,7 @@
   # (build.sh --kdnet).
   DEFINE USB_LOG = TRUE
   DEFINE SMDKC210_QEMU = FALSE
+  DEFINE BOARD_I9100 = FALSE
 
 !include Exynos441xPkg/CommonDsc.dsc.inc
 
@@ -163,6 +164,7 @@
   #
   MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+  Exynos441xPkg/Drivers/MpParkDxe/MpParkDxe.inf
   Exynos441xPkg/AcpiTables/AcpiTables.inf
   Exynos441xPkg/Drivers/SmbiosDxe/ExynosSmbiosDxe.inf
 
@@ -172,6 +174,10 @@
   Exynos441xPkg/Application/LinuxBootApp/LinuxBootApp.inf
   Exynos441xPkg/Application/TouchTestApp/TouchTestApp.inf
   Exynos441xPkg/Application/ChargeTestApp/ChargeTestApp.inf
+  Exynos441xPkg/Application/SdRecoveryApp/SdRecoveryApp.inf
+  Exynos441xPkg/Application/CpuInfoApp/CpuInfoApp.inf
+  Exynos441xPkg/Application/A9WorkaroundApp/A9WorkaroundApp.inf
+  Exynos441xPkg/Application/UsbMassStorageApp/UsbMassStorageApp.inf
 
   #
   # UEFI Shell.
@@ -194,3 +200,10 @@
       gEfiShellPkgTokenSpaceGuid.PcdShellLibAutoInitialize|FALSE
       gEfiMdePkgTokenSpaceGuid.PcdUefiLibMaxPrintBufferSize|8000
   }
+
+!include SimpleInit.inc
+
+[PcdsFixedAtBuild.common]
+  gSimpleInitTokenSpaceGuid.PcdGuiDefaultDPI|217
+  gSimpleInitTokenSpaceGuid.PcdGuiDefaultMouseScale|1
+  gSimpleInitTokenSpaceGuid.PcdLoggerdUseConsole|FALSE

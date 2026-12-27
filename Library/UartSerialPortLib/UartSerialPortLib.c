@@ -8,6 +8,8 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
+#include <Uefi.h>
+#include <Protocol/SerialIo.h>
 #include <Library/BaseLib.h>
 #include <Library/IoLib.h>
 #include <Library/PcdLib.h>
@@ -19,6 +21,7 @@
 #define UFCON   0x08   // FIFO control
 #define UMCON   0x0C   // modem control
 #define UTRSTAT 0x10   // tx/rx status
+#define URXH    0x24
 #define UTXH    0x20   // tx hold
 #define UBRDIV  0x28   // divisor integer
 #define UDIVSLOT 0x2C  // divisor slot
@@ -87,7 +90,15 @@ SerialPortRead (
   IN  UINTN  NumberOfBytes
   )
 {
+#ifdef SMDKC210_QEMU
+  UINTN Read = 0;
+  while (Buffer != NULL && Read < NumberOfBytes && SerialPortPoll ()) {
+    Buffer[Read++] = (UINT8)MmioRead32 (UART_BASE + URXH);
+  }
+  return Read;
+#else
   return 0;
+#endif
 }
 
 BOOLEAN
@@ -96,7 +107,11 @@ SerialPortPoll (
   VOID
   )
 {
+#ifdef SMDKC210_QEMU
+  return (MmioRead32 (UART_BASE + UTRSTAT) & BIT0) != 0;
+#else
   return FALSE;
+#endif
 }
 
 RETURN_STATUS
@@ -114,7 +129,15 @@ SerialPortGetControl (
   OUT UINT32  *Control
   )
 {
+#ifdef SMDKC210_QEMU
+  if (Control == NULL) {
+    return RETURN_INVALID_PARAMETER;
+  }
+  *Control = SerialPortPoll () ? 0 : EFI_SERIAL_INPUT_BUFFER_EMPTY;
+  return RETURN_SUCCESS;
+#else
   return RETURN_UNSUPPORTED;
+#endif
 }
 
 RETURN_STATUS

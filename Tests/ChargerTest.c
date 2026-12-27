@@ -83,6 +83,79 @@ static void Disabled(void)
   assert(!C.State.Enabled && !C.State.Charging && !WatchOn && !GateOn);
 }
 
+#ifdef BOARD_I9100
+int main(void)
+{
+  Init(CHARGER_MAX8997);
+  Registers[0x66][0x10] = BIT1;
+  Registers[0x25][5] = 0;
+  ChargerPoll(&C);
+  Disabled();
+  assert(C.State.Percent == 50 && C.State.Millivolts == 3800);
+  Registers[0x25][5] = BIT6 | 1;
+  ChargerPoll(&C);
+  Disabled();
+  C.UsbConfigured = TRUE;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 5);
+  Registers[0x36][0xff] = 100;
+  for (int cycle = 0; cycle < 8; ++cycle) {
+    Voltage(4150);
+    for (int i = 0; i < 3600; ++i) ChargerPoll(&C);
+    assert(C.State.Charging);
+    Voltage(4200);
+    ChargerPoll(&C);
+    Disabled();
+    Voltage(4150);
+    ChargerPoll(&C);
+    Disabled();
+    Voltage(4125);
+    Adc = 349;
+    ChargerPoll(&C);
+    Disabled();
+    Adc = 623;
+    ChargerPoll(&C);
+    assert(C.State.Charging);
+  }
+  for (int i = 0; i <= 14400; ++i) ChargerPoll(&C);
+  Disabled();
+  Voltage(4200);
+  ChargerPoll(&C);
+  Voltage(4100);
+  ChargerPoll(&C);
+  Disabled();
+  Registers[0x25][5] = 0;
+  ChargerPoll(&C);
+  Registers[0x25][5] = BIT6 | 3;
+  Registers[0x36][0xFF] = 50;
+  Adc = 600;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 15);
+  // Step down to 650 mA when >= 90%
+  Registers[0x36][0xFF] = 90;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 9);
+  // Return to 950 mA when < 90% and cool
+  Registers[0x36][0xFF] = 50;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 15);
+  // Thermal step-down at ADC <= 460 with hysteresis until ADC >= 500
+  Adc = 450;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 9);
+  Adc = 480;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 9);
+  Adc = 500;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 15);
+  Registers[0x25][5] = BIT6 | 1;
+  ChargerPoll(&C);
+  assert(C.State.Charging && (Registers[0x66][0x53] & 15) == 5);
+  puts("MAX8997: battery-only, USB/AC, repeated top-ups, thermal guard and timeout PASS");
+  return 0;
+}
+#else
 static void Test(UINT8 Chip)
 {
   UINTN Failure;
@@ -216,3 +289,4 @@ int main(void)
   puts("Charger policy, register readback, and every enable I2C failure: PASS");
   return 0;
 }
+#endif

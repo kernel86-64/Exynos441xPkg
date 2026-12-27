@@ -20,8 +20,13 @@
 // orientation: X along the 800-pixel side, Y along the 1280-pixel side.
 // Finger coordinates are scaled up to it.
 //
+#ifdef BOARD_I9100
+#define TOUCH_MAX_X  479
+#define TOUCH_MAX_Y  799
+#else
 #define TOUCH_MAX_X  7119
 #define TOUCH_MAX_Y  11391
+#endif
 
 typedef enum {
   TouchSourceFinger,

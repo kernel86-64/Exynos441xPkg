@@ -6,9 +6,10 @@
   INF_VERSION    = 0x00010005
   BASE_NAME      = ExynosResetLib
   FILE_GUID      = 9f50d4a7-3d42-4a5c-9f1e-6a0b44120e10
-  MODULE_TYPE    = BASE
+  MODULE_TYPE    = DXE_RUNTIME_DRIVER
   VERSION_STRING = 1.0
-  LIBRARY_CLASS  = ResetSystemLib
+  LIBRARY_CLASS  = ResetSystemLib|DXE_RUNTIME_DRIVER DXE_DRIVER
+  CONSTRUCTOR    = ExynosResetLibConstructor
 
 [Sources.common]
   ExynosResetLib.c
@@ -22,9 +23,14 @@
 [LibraryClasses]
   BaseLib
   DebugLib
+  DxeServicesTableLib
   IoLib
   PcdLib
-  TimerLib
+  UefiBootServicesTableLib
+  UefiRuntimeLib
+
+[Guids]
+  gEfiEventVirtualAddressChangeGuid
 
 [FixedPcd]
   gExynos441xPkgTokenSpaceGuid.PcdPmuBaseAddress

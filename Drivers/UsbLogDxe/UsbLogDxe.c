@@ -125,6 +125,10 @@ STATIC EFI_USB_DEVICE_INFO          mDeviceInfo     = { &mDevice, mConfigTable }
 STATIC EFI_USBFN_IO_PROTOCOL  *mIo;
 STATIC EFI_EVENT              mPoll;
 STATIC BOOLEAN                mTxBusy;
+STATIC BOOLEAN                mPaused;
+STATIC BOOLEAN                mWasPaused;
+STATIC EFI_GUID               mUsbLogPauseGuid =
+  { 0x9d3f4a71, 0x5c20, 0x4b8e, { 0xa1, 0x77, 0x6e, 0x24, 0x41, 0x10, 0x44, 0x99 } };
 STATIC UINT32                 mReadPos;         // ring position already sent
 STATIC UINT32                 mTxEnd;           // ring position after mTx
 STATIC UINT8                  mTx[USBLOG_CHUNK];
@@ -166,8 +170,13 @@ UsbLogSetup (
   switch (Req->Value & 0xFF) {
     case 0:  Str = NULL;                 break;   // language ids
     case 1:  Str = L"Samsung";           break;
+#ifdef BOARD_I9100
+    case 2:  Str = L"Galaxy S II UEFI log"; break;
+    default: Str = L"GT-I9100";          break;
+#else
     case 2:  Str = L"Galaxy Note UEFI log"; break;
     default: Str = L"GT-N7000";          break;
+#endif
   }
 
   mEp0[1] = USB_DESC_TYPE_STRING;
@@ -561,6 +570,21 @@ UsbLogPoll (
   EFI_USBFN_MESSAGE_PAYLOAD  Payload;
   UINTN                      Size;
 
+  if (mPaused) {
+    mWasPaused = TRUE;
+    return;
+  }
+  if (mWasPaused) {
+    mWasPaused   = FALSE;
+    mTxBusy      = FALSE;
+    mDbgTxBusy   = FALSE;
+    mDbgRxPosted = FALSE;
+    if (!EFI_ERROR (mIo->ConfigureEnableEndpoints (mIo, &mDeviceInfo))) {
+      mIo->StartController (mIo);
+    }
+    return;
+  }
+
   for ( ; ; ) {
     Size = sizeof (Payload);
     if (EFI_ERROR (mIo->EventHandler (mIo, &Msg, &Size, &Payload)) ||
@@ -640,6 +664,15 @@ UsbLogStart (
     DEBUG ((DEBUG_ERROR, "UsbLog: start failed - %r\n", Status));
     return;
   }
+
+  EFI_HANDLE  PauseHandle = NULL;
+
+  gBS->InstallProtocolInterface (
+         &PauseHandle,
+         &mUsbLogPauseGuid,
+         EFI_NATIVE_INTERFACE,
+         &mPaused
+         );
 
   gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, UsbLogPoll, NULL, &mPoll);
   gBS->SetTimer (mPoll, TimerPeriodic, USBLOG_POLL_100NS);

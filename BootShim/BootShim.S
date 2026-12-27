@@ -210,6 +210,87 @@ _CacheSkip:
 	 * PrePi enables CP10/CP11 + FPEXC itself; touching FPEXC here could
 	 * trap to UNDEF if the BL had the coprocessors disabled in CPACR. */
 
+#ifdef RECOVERY_ZIMAGE_SIZE
+	/*
+	 * Emergency TWRP Recovery hook (GT-I9100 IsoRec):
+	 * If Samsung SBL booted us with "bootmode=2" in ATAG_CMDLINE (VolUp+Home+Power
+	 * or Reboot -> Recovery), bypass UEFI completely and jump straight to the
+	 * IsoRec Linux zImage appended after the UEFI FD.  Works even if UEFI or
+	 * microSD is completely broken.
+	 */
+	ldr	r3, =BOOT_PARAMS_BASE
+	ldr	r4, [r3, #8]			/* r4 = ATAGs physical address */
+	ldr	r5, =0x40000000
+	cmp	r4, r5
+	blo	_Relocate
+	ldr	r5, =0x80000000
+	cmp	r4, r5
+	bhs	_Relocate
+_AtagLoop:
+	ldr	r5, [r4, #0]			/* tag size (32-bit words) */
+	ldr	r6, [r4, #4]			/* tag id */
+	cmp	r5, #2
+	blo	_Relocate
+	ldr	r7, =0x54410009			/* ATAG_CMDLINE */
+	cmp	r6, r7
+	beq	_CheckCmdline
+	add	r4, r4, r5, lsl #2
+	b	_AtagLoop
+
+_CheckCmdline:
+	add	r4, r4, #8			/* r4 = cmdline string */
+	adr	r8, _StrBootmode2
+_CmdScan:
+	ldrb	r5, [r4]
+	cmp	r5, #0
+	beq	_Relocate
+	mov	r6, r4
+	mov	r7, r8
+_CmdCmp:
+	ldrb	r9, [r7], #1
+	cmp	r9, #0
+	beq	_CmdDelim
+	ldrb	r10, [r6], #1
+	cmp	r9, r10
+	beq	_CmdCmp
+	add	r4, r4, #1
+	b	_CmdScan
+_CmdDelim:
+	ldrb	r10, [r6]
+	cmp	r10, #0
+	beq	_BootRecovery
+	cmp	r10, #' '
+	beq	_BootRecovery
+	add	r4, r4, #1
+	b	_CmdScan
+
+_BootRecovery:
+	adr	r0, _Payload
+	ldr	r5, =UEFI_SIZE
+	add	r0, r0, r5			/* r0 = embedded IsoRec zImage */
+	ldr	r5, [r0, #0x24]			/* zImage magic */
+	ldr	r6, =0x016f2818
+	cmp	r5, r6
+	bne	_Relocate			/* safety fallback to UEFI */
+	ldr	r1, =0x42000000			/* safe high RAM */
+	ldr	r2, =RECOVERY_ZIMAGE_SIZE
+_RecCopy:
+	ldr	r3, [r0], #4
+	str	r3, [r1], #4
+	subs	r2, r2, #4
+	bgt	_RecCopy
+	mov	r0, #0
+	mcr	p15, 0, r0, c7, c5, 0		/* ICIALLU */
+	dsb
+	isb
+	ldr	r3, =BOOT_PARAMS_BASE
+	ldr	r1, [r3, #4]			/* original MachType */
+	ldr	r2, [r3, #8]			/* original ATAGs */
+	mov	r0, #0
+	ldr	r5, =0x42000000
+	bx	r5
+#endif
+
 _Relocate:
 	/* r0 = runtime address of the payload, r1 = destination */
 	adr	r0, _Payload
@@ -234,6 +315,11 @@ _Entry:
 	bx	r5
 
 .ltorg
+
+#ifdef RECOVERY_ZIMAGE_SIZE
+_StrBootmode2:
+	.asciz	"bootmode=2"
+#endif
 
 	.align 5
 _Payload:

@@ -83,6 +83,9 @@ SerialPortInitialize
 
 void ResetFb(void)
 {
+#ifdef EXYNOS_SIMPLE_INIT
+	return;
+#else
 	// Clear current screen.
 	char* Pixels = (void*)gFbBase;
 	UINTN BgColor = FB_BGRA8888_BLACK;
@@ -102,6 +105,7 @@ void ResetFb(void)
 			}
 		}
 	}
+#endif
 }
 
 void FbConReset(void)
@@ -381,10 +385,14 @@ SerialPortWrite
 
 	LogRingAppend (Buffer, NumberOfBytes);
 
+#ifndef EXYNOS_SIMPLE_INIT
 	while (Buffer < Final)
 	{
 		FbConPutCharWithFactor(*Buffer++, FBCON_COMMON_MSG, SCALE_FACTOR);
 	}
+#else
+	(VOID)Final;
+#endif
 
 	if (InterruptState) ArmEnableInterrupts();
 	return NumberOfBytes;

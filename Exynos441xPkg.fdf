@@ -11,15 +11,27 @@
 
 [FD.EXYNOS441X_UEFI]
 BaseAddress   = 0x41000000|gArmTokenSpaceGuid.PcdFdBaseAddress
-Size          = 0x00100000|gArmTokenSpaceGuid.PcdFdSize
+!if $(BOARD_I9100) == TRUE
+Size          = 0x002C0000|gArmTokenSpaceGuid.PcdFdSize
+!else
+Size          = 0x00400000|gArmTokenSpaceGuid.PcdFdSize
+!endif
 ErasePolarity = 1
 
 # This one is tricky, it must be: BlockSize * NumBlocks = Size
 BlockSize     = 0x00001000
-NumBlocks     = 0x100
+!if $(BOARD_I9100) == TRUE
+NumBlocks     = 0x2C0
+!else
+NumBlocks     = 0x400
+!endif
 
 # 512 bytes of configuration header & 8 bytes of image header
-0x00000000|0x00100000
+!if $(BOARD_I9100) == TRUE
+0x00000000|0x002C0000
+!else
+0x00000000|0x00400000
+!endif
 gArmTokenSpaceGuid.PcdFvBaseAddress|gArmTokenSpaceGuid.PcdFvSize
 FV = FVMAIN_COMPACT
 
@@ -184,6 +196,7 @@ APRIORI DXE {
   #
   INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+  INF Exynos441xPkg/Drivers/MpParkDxe/MpParkDxe.inf
   INF RuleOverride = ACPITABLE Exynos441xPkg/AcpiTables/AcpiTables.inf
   INF Exynos441xPkg/Drivers/SmbiosDxe/ExynosSmbiosDxe.inf
 
@@ -198,6 +211,8 @@ APRIORI DXE {
   # UEFI applications
   #
   INF ShellPkg/Application/Shell/Shell.inf
+  INF Exynos441xPkg/Application/UsbMassStorageApp/UsbMassStorageApp.inf
+  INF src/main/SimpleInitMain.inf
 
   #
   # Bds

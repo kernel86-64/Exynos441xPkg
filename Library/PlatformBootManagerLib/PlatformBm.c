@@ -2,8 +2,7 @@
   PlatformBootManagerLib for Exynos441xPkg.
 
   Registers the framebuffer GOP and the text consoles, adds the UEFI Shell
-  from FVMAIN as a boot option, shows the platform splash and then boots the
-  Shell directly.  Diagnostics go through DEBUG() only: ConOut does not
+  from FVMAIN as a boot option, shows the platform splash and starts SimpleInit.  Diagnostics go through DEBUG() only: ConOut does not
   exist yet at BeforeConsole time and Print() into it is what killed the
   Shell before.
 
@@ -11,25 +10,35 @@
 **/
 
 #include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/BootLogoLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/FrameBufferConfigLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
 
 #include <Protocol/DevicePath.h>
+#include <Protocol/ExynosCharger.h>
+#include <Protocol/GraphicsOutput.h>
 #include <Protocol/KeypadDevice.h>
 #include <Protocol/LoadedImage.h>
+
+#include <ExynosBootParams.h>
 
 //
 // Title registered for the Shell boot option.  Also used to find the option
 // again after RefreshAllBootOption() so we can boot it directly instead of
 // trusting BootOrder.
 //
-#define SHELL_APP_TITLE  L"UEFI Shell"
+#define SHELL_APP_TITLE       L"UEFI Shell"
+#define SIMPLE_INIT_APP_TITLE L"SimpleInit"
+STATIC EFI_GUID mSimpleInitFileGuid =
+  { 0x6d77b2bb, 0x69eb, 0x42ab, { 0xbe, 0xcf, 0x4f, 0x40, 0xc8, 0x95, 0x68, 0xc3 } };
 
 //
 // Implemented in UefiBootManagerLib's BmConsole.c but not exported through
@@ -232,11 +241,6 @@ PlatformBootManagerBeforeConsole (
   //
   EfiEventGroupSignal (&gEfiEndOfDxeEventGroupGuid);
 
-  //
-  // Blank the panel so the console output starts on a clean screen instead
-  // of scrolling into whatever DXE printed during dispatch.
-  //
-  PaintScreen (0);
 
   //
   // Register the consoles here, not in AfterConsole.  BdsEntry() calls
@@ -264,6 +268,7 @@ PlatformBootManagerBeforeConsole (
 
   // The Shell has to exist before BDS sorts BootOrder.
   AddBootOptionForFile (SHELL_APP_TITLE, &gUefiShellFileGuid);
+  AddBootOptionForFile (SIMPLE_INIT_APP_TITLE, &mSimpleInitFileGuid);
 }
 
 /**
@@ -311,6 +316,288 @@ BootOptionByDescription (
 }
 
 /**
+  Check whether the Samsung bootloader requested Low-Power Charging Mode
+  (plugged into charger while powered off: ATAG cmdline contains lpm_boot=1
+  or androidboot.mode=charger).
+**/
+#define EXYNOS4_PMU_INFORM2        0x10020808u
+
+STATIC
+BOOLEAN
+IsOfflineChargingBoot (
+  VOID
+  )
+{
+  EXYNOS_BOOT_PARAMS  *Bp;
+  ATAG_HEADER         *Tag;
+  CHAR8               Cmdline[512];
+  UINT32              Inform2;
+
+  // Samsung SBL on GT-I9100 sets PMU INFORM2 = 1 for LPM (offline charging).
+  Inform2 = MmioRead32 (EXYNOS4_PMU_INFORM2);
+  DEBUG ((DEBUG_INFO, "OfflineCharging: PMU_INFORM2=0x%08x\n", Inform2));
+  if (Inform2 == 1) {
+    return TRUE;
+  }
+
+  Bp = BOOT_PARAMS;
+  if ((Bp->Magic != BOOT_PARAMS_MAGIC) || (Bp->AtagsSize == 0)) {
+    return FALSE;
+  }
+
+  for (Tag = (ATAG_HEADER *)Bp->Atags; Tag->Size != 0; Tag = ATAG_NEXT (Tag)) {
+    if (Tag->Tag == ATAG_CMDLINE) {
+      AsciiStrnCpyS (
+        Cmdline,
+        sizeof (Cmdline),
+        ((ATAG_CMDLINE_DATA *)Tag)->Cmdline,
+        MIN ((Tag->Size - 2) * 4, sizeof (Cmdline) - 1)
+        );
+      DEBUG ((DEBUG_INFO, "OfflineCharging: cmdline='%a'\n", Cmdline));
+      if ((AsciiStrStr (Cmdline, "lpcharge=1") != NULL) ||
+          (AsciiStrStr (Cmdline, "lpm_boot=1") != NULL) ||
+          (AsciiStrStr (Cmdline, "androidboot.mode=charger") != NULL))
+      {
+        return TRUE;
+      }
+      break;
+    }
+  }
+
+  return FALSE;
+}
+
+/**
+  Draw a centered battery icon and charging status on the framebuffer.
+**/
+STATIC
+VOID
+DrawOfflineChargingScreen (
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop,
+  IN CONST EXYNOS_CHARGER_STATE    *State,
+  IN UINTN                         AnimPhase
+  )
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  White  = { 0x38, 0x38, 0x38, 0 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Black  = { 0x00, 0x00, 0x00, 0 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fill;
+  UINT32                         W;
+  UINT32                         H;
+  UINT32                         BatW;
+  UINT32                         BatH;
+  UINT32                         BatX;
+  UINT32                         BatY;
+  UINT32                         CapW;
+  UINT32                         CapH;
+  UINT32                         InnerW;
+  UINT32                         InnerH;
+  UINT32                         FillH;
+  UINT8                          Pct;
+  CONST CHAR16                   *SrcStr;
+  UINTN                          Columns, Rows;
+
+  if (Gop != NULL) {
+    W    = Gop->Mode->Info->HorizontalResolution;
+    H    = Gop->Mode->Info->VerticalResolution;
+    BatW = W / 3;
+    BatH = H / 3;
+    BatX = (W - BatW) / 2;
+    BatY = (H - BatH) / 2 - (H / 10);
+    CapW = BatW / 3;
+    CapH = 14;
+
+    // Clear area around battery
+    Gop->Blt (Gop, &Black, EfiBltVideoFill, 0, 0,
+              BatX - 8, BatY - CapH - 8, BatW + 16, BatH + CapH + 16, 0);
+
+    // Battery cap + outer border
+    Gop->Blt (Gop, &White, EfiBltVideoFill, 0, 0,
+              BatX + (BatW - CapW) / 2, BatY - CapH, CapW, CapH, 0);
+    Gop->Blt (Gop, &White, EfiBltVideoFill, 0, 0,
+              BatX, BatY, BatW, BatH, 0);
+
+    // Inner black cavity
+    InnerW = BatW - 12;
+    InnerH = BatH - 12;
+    Gop->Blt (Gop, &Black, EfiBltVideoFill, 0, 0,
+              BatX + 6, BatY + 6, InnerW, InnerH, 0);
+
+    Pct = (State->Percent <= 100) ? State->Percent : 0;
+    if (State->Charging && (Pct < 100)) {
+      UINT8  Step = (UINT8)((AnimPhase % 4) * 3);
+      Pct = (Pct + Step <= 100) ? (Pct + Step) : 100;
+    }
+
+    if (Pct <= 15) {
+      Fill.Red = 0x50; Fill.Green = 0x10; Fill.Blue = 0x10; Fill.Reserved = 0;
+    } else if (Pct <= 40) {
+      Fill.Red = 0x50; Fill.Green = 0x40; Fill.Blue = 0x0C; Fill.Reserved = 0;
+    } else {
+      Fill.Red = 0x0C; Fill.Green = 0x48; Fill.Blue = 0x18; Fill.Reserved = 0;
+    }
+
+    FillH = ((InnerH - 8) * Pct) / 100;
+    if (FillH > 0) {
+      Gop->Blt (Gop, &Fill, EfiBltVideoFill, 0, 0,
+                BatX + 10, BatY + 6 + (InnerH - 4 - FillH),
+                InnerW - 8, FillH, 0);
+    }
+  }
+
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *Out = gST->ConOut;
+  if (Out != NULL && !EFI_ERROR (Out->QueryMode (Out, Out->Mode->Mode, &Columns, &Rows)) &&
+      Columns >= 20 && Rows >= 5) {
+#ifdef BOARD_I9100
+    SrcStr = (State->UsbType == 1) ? L"USB 450 mA" :
+             (State->UsbType >= 2 && State->UsbType <= 5) ?
+               ((State->Percent >= 90 || State->ThermistorAdc <= 460) ? L" AC 650 mA" : L" AC 950 mA") :
+               L"          ";
+#else
+    // Both N7000 subchargers use the 500 mA fast-charge profile.
+    SrcStr = (State->UsbType == 1) ? L"USB 500 mA" :
+             (State->UsbType >= 2 && State->UsbType <= 5) ? L" AC 500 mA" : L"          ";
+#endif
+    Out->SetAttribute (Out, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
+    Out->SetCursorPosition (Out, (Columns - 13) / 2, Rows - 4);
+    if (State->Millivolts != 0) {
+      Print (L"%3u%%  %4u mV", State->Percent, State->Millivolts);
+    } else {
+      Print (L" --%%  ---- mV");
+    }
+    Out->SetCursorPosition (Out, (Columns - 10) / 2, Rows - 2);
+    Print (L"%s", SrcStr);
+  }
+}
+
+/**
+  Offline charging loop: stays in UEFI charging the battery instead of
+  booting the OS.  Blanks the AMOLED panel after 15 s idle to save power,
+  powers off if the cable is unplugged for 3 s, or boots if Power/Home is
+  pressed.
+**/
+#define EXYNOS4_CLK_DIV_CPU0       0x10044500u
+#define EXYNOS4_CLK_DIV_STAT_CPU0  0x10044600u
+
+STATIC
+VOID
+SetCpuCoreDivider (
+  IN UINT32  DivCpu0Value
+  )
+{
+  UINTN  Timeout;
+
+  MmioWrite32 (EXYNOS4_CLK_DIV_CPU0, DivCpu0Value);
+  for (Timeout = 0; Timeout < 100000; Timeout++) {
+    if ((MmioRead32 (EXYNOS4_CLK_DIV_STAT_CPU0) & 0x7u) == 0) {
+      break;
+    }
+  }
+}
+
+STATIC
+VOID
+RunOfflineCharging (
+  VOID
+  )
+{
+  EFI_STATUS                    Status;
+  EXYNOS_CHARGER_PROTOCOL       *Charger;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
+  EXYNOS_CHARGER_STATE          State;
+  EFI_INPUT_KEY                 Key;
+  EFI_EVENT                     TickEvent      = NULL;
+  UINTN                         EventIdx;
+  UINTN                         IdleTicks      = 0;
+  UINTN                         UnpluggedTicks = 0;
+  UINTN                         AnimPhase      = 0;
+  BOOLEAN                       ScreenOn       = TRUE;
+  UINT32                        SavedDivCpu0;
+
+  Status = gBS->LocateProtocol (&gExynosChargerProtocolGuid, NULL, (VOID **)&Charger);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "OfflineCharging: ChargerProtocol unavailable (%r), booting normally\n", Status));
+    return;
+  }
+
+  gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
+  gBS->SetWatchdogTimer (0, 0, 0, NULL);
+  gBS->CreateEvent (EVT_TIMER, 0, NULL, NULL, &TickEvent);
+
+  // Drop Cortex-A9 frequency via CLK_DIV_CPU0 CORE_RATIO=/6 (~200 MHz) to stay cool
+  SavedDivCpu0 = MmioRead32 (EXYNOS4_CLK_DIV_CPU0);
+  SetCpuCoreDivider ((SavedDivCpu0 & ~0x7u) | 5u);
+
+  PaintScreen (0);
+  if (gST->ConOut != NULL) {
+    gST->ConOut->EnableCursor (gST->ConOut, FALSE);
+  }
+
+  DEBUG ((DEBUG_INFO, "OfflineCharging: entering LPM charging loop\n"));
+
+  for (;;) {
+    ZeroMem (&State, sizeof (State));
+    Charger->GetState (Charger, &State);
+
+    // Check for key press (Power = SCAN_ESC, Home = CHAR_CARRIAGE_RETURN, Vol = Up/Down)
+    if ((gST->ConIn != NULL) &&
+        (gST->ConIn->ReadKeyStroke (gST->ConIn, &Key) == EFI_SUCCESS))
+    {
+      if (!ScreenOn) {
+        // Wake screen on first press
+        ScreenOn  = TRUE;
+        IdleTicks = 0;
+        PaintScreen (0);
+      } else if ((Key.ScanCode == SCAN_ESC) || (Key.UnicodeChar == CHAR_CARRIAGE_RETURN)) {
+        DEBUG ((DEBUG_INFO, "OfflineCharging: boot requested by user\n"));
+        PaintScreen (0);
+        if (gST->ConOut != NULL) {
+          gST->ConOut->ClearScreen (gST->ConOut);
+        }
+        if (TickEvent != NULL) {
+          gBS->CloseEvent (TickEvent);
+        }
+        MmioWrite32 (EXYNOS4_PMU_INFORM2, 0);
+        SetCpuCoreDivider (SavedDivCpu0);
+        return;
+      } else {
+        IdleTicks = 0;
+      }
+    }
+
+    // Power off if cable has been unplugged for 3 seconds (6 * 500 ms)
+    if (State.UsbType == 0) {
+      UnpluggedTicks++;
+      if (UnpluggedTicks >= 6) {
+        DEBUG ((DEBUG_INFO, "OfflineCharging: charger unplugged, shutting down\n"));
+        PaintScreen (0);
+        gBS->Stall (200000);
+        gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
+      }
+    } else {
+      UnpluggedTicks = 0;
+    }
+
+    if (ScreenOn) {
+      DrawOfflineChargingScreen (Gop, &State, AnimPhase++);
+      IdleTicks++;
+      if (IdleTicks >= 30) {
+        // 15 s idle: turn AMOLED pixels completely black to minimize power draw
+        ScreenOn = FALSE;
+        PaintScreen (0);
+      }
+    }
+
+    // Sleep CPU with WFI via timer event instead of busy-waiting in Stall()
+    if (TickEvent != NULL) {
+      gBS->SetTimer (TickEvent, TimerRelative, 5000000);  // 500 ms
+      gBS->WaitForEvent (1, &TickEvent, &EventIdx);
+    } else {
+      gBS->Stall (500000);
+    }
+  }
+}
+
+/**
   Platform boot manager after the console is initialized.
 **/
 VOID
@@ -322,19 +609,18 @@ PlatformBootManagerAfterConsole (
   EFI_STATUS  Status;
 
   //
-  // Bind every driver to every handle.  Nothing connects the GOP handle to
-  // GraphicsConsoleDxe otherwise, so no SimpleTextOut is ever installed and
-  // gST->ConOut stays NULL -- which is what kills the Shell on its first
-  // Print().  This is the step HtcLeoPkg does (PlatformBm.c:411) that we were
-  // missing; consoles were registered in BeforeConsole but never bound.
+  // Show UEFI boot logo as early as possible (before ConnectAll scans disks),
+  // unless this is an offline charging boot.
   //
-  EfiBootManagerConnectAll ();
+  EfiBootManagerConnectAllConsoles ();
+  if (!IsOfflineChargingBoot ()) {
+    Status = BootLogoEnableLogo ();
+  }
 
   //
-  // Consoles were registered in BeforeConsole and BdsEntry() connects the
-  // default ones between the two callbacks; re-connecting repairs anything
-  // ConnectAll() re-bound.  Leo calls these same two (PlatformBm.c:411).
+  // Bind every driver to every handle.
   //
+  EfiBootManagerConnectAll ();
   EfiBootManagerConnectAllConsoles ();
 
   //
@@ -363,6 +649,14 @@ PlatformBootManagerAfterConsole (
   }
 
   //
+  // Offline charging (LPM): if the Samsung bootloader signalled lpm_boot=1,
+  // stay in UEFI charging the battery instead of booting the OS.
+  //
+  if (IsOfflineChargingBoot ()) {
+    RunOfflineCharging ();
+  }
+
+  //
   // Show the splash.  Must come after ConnectAll(): BootLogoEnableLogo()
   // looks the GOP up on gST->ConsoleOutHandle, and that handle only carries
   // GOP once ConSplitter has adopted our framebuffer's GOP.
@@ -374,12 +668,15 @@ PlatformBootManagerAfterConsole (
   EfiBootManagerRefreshAllBootOption ();
 
   //
-  // Boot the Shell immediately.  Do not hand control back to BDS: whatever
-  // else RefreshAllBootOption() found (BOOTARM.EFI on an SD card, for
-  // instance) would be picked ahead of the Shell by BootOrder.
-  //
-  if (BootOptionByDescription (SHELL_APP_TITLE)) {
+  // Keep the Shell available for headless boots and recovery.
+  // Re-enter SimpleInit when a launched EFI utility (e.g. UMS or Shell) returns cleanly.
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Graphics;
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Graphics))) {
+    while (BootOptionByDescription (SIMPLE_INIT_APP_TITLE)) {
+      EfiBootManagerConnectAll ();
+    }
   }
+  BootOptionByDescription (SHELL_APP_TITLE);
 
   //
   // The platform watchdog would fire after ~30 s of BDS running with no

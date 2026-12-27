@@ -12,9 +12,13 @@
 **/
 
 #include <Library/AcpiLib.h>
+#include <ExynosOsLog.h>
 #include "Platform.h"
 
 #define EFI_ACPI_CSRT_REVISION  0
+
+#define CSRT_RD_TYPE_TIMER     2
+#define CSRT_RD_SUBTYPE_TIMER  0
 
 #pragma pack (1)
 //
@@ -33,15 +37,80 @@ typedef struct {
 } EXYNOS_CSRT_RESOURCE_GROUP_HEADER;
 
 typedef struct {
+  UINT32  Length;
+  UINT16  Type;
+  UINT16  Subtype;
+  UINT32  Uid;
+} EXYNOS_CSRT_RESOURCE_DESCRIPTOR_HEADER;
+
+typedef struct {
+  UINT32  Version;
+  UINT32  OsLogBase;
+  UINT32  OsLogSize;
+} EXYNOS_MCT_CSRT_SHARED_INFO;
+
+typedef struct {
+  EXYNOS_CSRT_RESOURCE_DESCRIPTOR_HEADER  Header;
+  UINT32                                  BaseAddress;
+  UINT32                                  Size;
+  UINT32                                  Frequency;
+  UINT32                                  ComparatorGsi;
+} EXYNOS_MCT_CSRT_TIMER;
+
+#ifdef BOARD_I9100
+typedef struct {
+  EXYNOS_CSRT_RESOURCE_GROUP_HEADER  Header;
+  EXYNOS_MCT_CSRT_SHARED_INFO        SharedInfo;
+  EXYNOS_MCT_CSRT_TIMER              Timer;
+} EXYNOS_CSRT_MCT_GROUP;
+
+typedef struct {
+  EFI_ACPI_DESCRIPTION_HEADER  Header;
+  EXYNOS_CSRT_MCT_GROUP        MctTimer;
+} EXYNOS_CSRT;
+#else
+typedef struct {
   EFI_ACPI_DESCRIPTION_HEADER        Header;
   EXYNOS_CSRT_RESOURCE_GROUP_HEADER  MctTimer;
 } EXYNOS_CSRT;
+#endif
 #pragma pack ()
 
 EXYNOS_CSRT  Csrt = {
   EXYNOS_ACPI_HEADER (EFI_ACPI_5_0_CORE_SYSTEM_RESOURCE_TABLE_SIGNATURE,
                       EXYNOS_CSRT,
                       EFI_ACPI_CSRT_REVISION),
+#ifdef BOARD_I9100
+  {
+    {
+      sizeof (EXYNOS_CSRT_MCT_GROUP),
+      SIGNATURE_32 ('S', 'A', 'M', 'S'),      // VendorId
+      0,                                      // SubvendorId
+      0x4210,                                 // DeviceId
+      0,                                      // SubdeviceId
+      0,                                      // Revision
+      0,                                      // Reserved
+      sizeof (EXYNOS_MCT_CSRT_SHARED_INFO)    // SharedInfoLength
+    },
+    {
+      1,                                      // Version
+      OS_LOG_BASE,                            // 0x5E900000
+      OS_LOG_SIZE                             // 0x00080000
+    },
+    {
+      {
+        sizeof (EXYNOS_MCT_CSRT_TIMER),
+        CSRT_RD_TYPE_TIMER,
+        CSRT_RD_SUBTYPE_TIMER,
+        0                                     // Uid
+      },
+      0x10050000,                             // MCT physical base
+      0x00001000,                             // Size
+      24000000,                               // 24 MHz XusbXTI
+      89                                      // G_COMP0 = SPI 57 -> GIC INTID 89
+    }
+  }
+#else
   {
     sizeof (EXYNOS_CSRT_RESOURCE_GROUP_HEADER),
     SIGNATURE_32 ('S', 'A', 'M', 'S'),      // VendorId
@@ -52,6 +121,7 @@ EXYNOS_CSRT  Csrt = {
     0,                                      // Reserved
     0                                       // SharedInfoLength
   }
+#endif
 };
 
 //

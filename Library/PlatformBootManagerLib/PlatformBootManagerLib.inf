@@ -21,13 +21,16 @@
 
 [LibraryClasses]
   BaseLib
+  BaseMemoryLib
   BootLogoLib
   DebugLib
   DevicePathLib
   FrameBufferConfigLib
+  IoLib
   MemoryAllocationLib
   UefiBootManagerLib
   UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
   UefiLib
 
 [Guids]
@@ -40,3 +43,4 @@
   gEfiSimpleTextInProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEFIDroidKeypadDeviceProtocolGuid
+  gExynosChargerProtocolGuid

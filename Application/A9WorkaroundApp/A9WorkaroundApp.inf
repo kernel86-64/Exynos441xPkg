@@ -1,0 +1,17 @@
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = A9Workaround
+  FILE_GUID      = e9480124-657b-4b8c-b4b9-a77634bb8a06
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = UefiMain
+
+[Sources]
+  A9WorkaroundApp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib

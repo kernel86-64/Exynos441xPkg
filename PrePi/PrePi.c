@@ -295,6 +295,38 @@ BootParamsLog (
   }
 }
 
+#include "../workspace/EarlyLogo.h"
+
+// Draw before DXE decompression. No console, allocator or HII is available yet.
+STATIC VOID
+EarlySplash (VOID)
+{
+  EXYNOS_FRAMEBUFFER_CONFIG Fb;
+  if (ExynosGetFrameBufferConfig (&Fb) != RETURN_SUCCESS ||
+      Fb.Width < ARRAY_SIZE (mLogo[0]) || Fb.Height < ARRAY_SIZE (mLogo)) {
+    return;
+  }
+  PaintScreen (0);
+  for (UINTN Y = 0; Y < ARRAY_SIZE (mLogo); ++Y) {
+    UINTN Row = (Fb.Height - ARRAY_SIZE (mLogo)) / 2 + Y;
+    UINTN Left = (Fb.Width - ARRAY_SIZE (mLogo[0])) / 2;
+    volatile UINT8 *Dst = (UINT8 *)(UINTN)Fb.Base + (Row * Fb.Width + Left) * Fb.BytesPerPixel;
+    for (UINTN X = 0; X < ARRAY_SIZE (mLogo[0]); ++X) {
+      CONST UINT8 *Bgr = mLogo[Y][X];
+      if (Fb.BytesPerPixel == 2) {
+        UINT16 Pixel = ((Bgr[2] >> 3) << 11) | ((Bgr[1] >> 2) << 5) | (Bgr[0] >> 3);
+        Dst[0] = (UINT8)Pixel;
+        Dst[1] = (UINT8)(Pixel >> 8);
+      } else {
+        Dst[0] = Bgr[0];
+        Dst[1] = Bgr[1];
+        Dst[2] = Bgr[2];
+      }
+      Dst += Fb.BytesPerPixel;
+    }
+  }
+}
+
 VOID
 CEntryPoint (
   IN  UINTN  MpId,
@@ -304,7 +336,7 @@ CEntryPoint (
 {
   UINT64  StartTimeStamp;
 
-  PaintScreen (0);
+  EarlySplash ();
 
   //
   // Fresh boot log before the first DEBUG() (UsbLogDxe ships it to a host).

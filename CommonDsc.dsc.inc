@@ -101,6 +101,7 @@
   FileHandleLib|MdePkg/Library/UefiFileHandleLib/UefiFileHandleLib.inf
   ShellLib|ShellPkg/Library/UefiShellLib/UefiShellLib.inf
   SortLib|MdeModulePkg/Library/UefiSortLib/UefiSortLib.inf
+  RngLib|MdePkg/Library/BaseRngLibTimerLib/BaseRngLibTimerLib.inf
 
   UefiBootManagerLib|MdeModulePkg/Library/UefiBootManagerLib/UefiBootManagerLib.inf
   CustomizedDisplayLib|MdeModulePkg/Library/CustomizedDisplayLib/CustomizedDisplayLib.inf
@@ -286,12 +287,18 @@
   #
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x40000000
   gArmTokenSpaceGuid.PcdSystemMemorySize|0x3C000000
-  gArmPlatformTokenSpaceGuid.PcdSystemMemoryUefiRegionSize|0x01000000
+  gArmPlatformTokenSpaceGuid.PcdSystemMemoryUefiRegionSize|0x02000000
 
   gArmTokenSpaceGuid.PcdFdBaseAddress|0x41000000
-  gArmTokenSpaceGuid.PcdFdSize|0x00100000
+!if $(BOARD_I9100) == TRUE
+  gArmTokenSpaceGuid.PcdFdSize|0x002C0000
   gArmTokenSpaceGuid.PcdFvBaseAddress|0x41000000
-  gArmTokenSpaceGuid.PcdFvSize|0x00100000
+  gArmTokenSpaceGuid.PcdFvSize|0x002C0000
+!else
+  gArmTokenSpaceGuid.PcdFdSize|0x00400000
+  gArmTokenSpaceGuid.PcdFvBaseAddress|0x41000000
+  gArmTokenSpaceGuid.PcdFvSize|0x00400000
+!endif
 
   gArmPlatformTokenSpaceGuid.PcdCoreCount|1
   gArmPlatformTokenSpaceGuid.PcdClusterCount|1
@@ -319,8 +326,13 @@
   # the FIMD window registers the bootloader left programmed.  Portrait panel:
   # 800 wide, 1280 tall.
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferAddress|0x0
+!if $(BOARD_I9100) == TRUE
+  gExynos441xPkgTokenSpaceGuid.PcdFrameBufferWidth|480
+  gExynos441xPkgTokenSpaceGuid.PcdFrameBufferHeight|800
+!else
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferWidth|800
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferHeight|1280
+!endif
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferPixelBpp|32
 
   # Machine type for the later kernel hand-off (midas-m0 / GT-N7000)
@@ -334,6 +346,16 @@
   # otherwise GraphicsConsole's CheckModeSupported never matches and it falls
   # back to its 800x600 default.
   #
+!if $(BOARD_I9100) == TRUE
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|480
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|800
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|480
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution|800
+  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|0
+!else
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|800
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|1280
   gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|800
@@ -342,10 +364,17 @@
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|160
   gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutRow|42
   gEfiMdeModulePkgTokenSpaceGuid.PcdSetupConOutColumn|160
+!endif
 
 [BuildOptions]
+  *_CLANGDWARF_ARM_CC_FLAGS = -DEXYNOS_SIMPLE_INIT=1
 !if $(SMDKC210_QEMU) == TRUE
+  *_CLANGDWARF_ARM_CC_FLAGS = -DSMDKC210_QEMU=1
   *_CLANGDWARF_ARM_ASLPP_FLAGS = -DSMDKC210_QEMU=1
+!endif
+!if $(BOARD_I9100) == TRUE
+  *_CLANGDWARF_ARM_CC_FLAGS    = -DBOARD_I9100=1
+  *_CLANGDWARF_ARM_ASLPP_FLAGS = -DBOARD_I9100=1
 !endif
   *_CLANGDWARF_ARM_ASLDLINK_FLAGS = -fuse-ld=lld -Wl,--no-pie
   RVCT:RELEASE_*_*_CC_FLAGS  = -DMDEPKG_NDEBUG

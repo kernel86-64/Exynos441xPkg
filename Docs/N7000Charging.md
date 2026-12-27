@@ -4,7 +4,7 @@ Status: implemented and host-tested; actual charging has not been tested on a
 phone. Do not interpret a successful firmware build or QEMU boot as proof of
 battery charging. `Artifacts/build-info.json` records this limitation.
 
-`ChargerDxe` runs only in the N7000 firmware profile, including when USB logging
+`ChargerDxe` runs on both phone profiles, including when USB logging
 is disabled. It polls once per second while UEFI Boot Services are running.
 It stops charging at ExitBootServices; LiberNT still needs a native charger
 and battery driver. The Cortex-A9 nonshareable write-back RAM mapping remains
@@ -58,8 +58,9 @@ Software stops at 4200 mV and permits recharge below 4130 mV. As an explicit
 conservative UEFI policy, voltages below 3000 mV are rejected; recovery of deeply
 discharged cells is left to the stock charger/Android. This floor is a policy
 choice, not an inferred MAX17042 register limit. A four-hour
-cumulative charging-poll limit is an additional conservative UEFI policy;
-unplugging the source resets that limit. It is not a claim about Samsung's
+charging-poll limit applies per cycle. A successful full stop before
+timeout resets the budget for a future top-up. A timeout stays latched
+until unplugging. Thermal pauses do not reset the budget. It is not a claim about Samsung's
 full Android charge algorithm. Chip safety faults or configuration failures
 latch charging off until reboot. Failed sensor reads stop charging immediately.
 The two-wire buses use open-drain GPIO transitions and bounded clock stretching.

@@ -99,6 +99,9 @@ BlkReadBlocks (
   SD_BLOCK_IO *BlkIo = BASE_CR (This, SD_BLOCK_IO, BlkIo);
   UINTN       Blocks;
 
+  if (BlkIo->Media.ReadOnly) {
+    return EFI_WRITE_PROTECTED;
+  }
   if ((BufferSize == 0) || (Buffer == NULL)) {
     return EFI_SUCCESS;
   }
@@ -124,6 +127,9 @@ BlkWriteBlocks (
   SD_BLOCK_IO *BlkIo = BASE_CR (This, SD_BLOCK_IO, BlkIo);
   UINTN       Blocks;
 
+  if (BlkIo->Media.ReadOnly) {
+    return EFI_WRITE_PROTECTED;
+  }
   if ((BufferSize == 0) || (Buffer == NULL)) {
     return EFI_SUCCESS;
   }
@@ -172,7 +178,13 @@ SetupBlockIo (
   BlkIo->Media.RemovableMedia = IsEmmc ? FALSE : TRUE;
   BlkIo->Media.BlockSize      = Host->Card.BlockSize;
   BlkIo->Media.LastBlock      = Host->Card.BlockCount - 1;
+#ifdef BOARD_I9100
+  // Keep internal eMMC read-only in UEFI until MSHCI write path is verified on GT-I9100
+  // (also prevents SimpleInit confd from writing simpleinit.uefi.cfg to Android UMS).
+  BlkIo->Media.ReadOnly       = IsEmmc ? TRUE : FALSE;
+#else
   BlkIo->Media.ReadOnly       = FALSE;
+#endif
 
   BlkIo->BlkIo.Revision     = EFI_BLOCK_IO_INTERFACE_REVISION;
   BlkIo->BlkIo.Media        = &BlkIo->Media;
@@ -282,6 +294,7 @@ SdPowerOn (
   UINT8                Before;
   UINT8                After;
   UINT8                Buf[2];
+  UINTN                Pin;
 
   Status = gBS->LocateProtocol (&gExynosI2cProtocolGuid, NULL, (VOID **)&I2c);
   if (EFI_ERROR (Status)) {
@@ -303,12 +316,27 @@ SdPowerOn (
   }
 
   Buf[0] = MAX8997_REG_LDO17CTRL;
+  for (Pin = 0; Pin <= 6; Pin++) {
+    if (Pin == 2) continue;
+    Status = Gpio->Config (Gpio, EXYNOS_GPIO (EXYNOS_GPIO_BANK_GPK2, Pin),
+                           EXYNOS_GPIO_MODE_INPUT, EXYNOS_GPIO_PULL_NONE);
+    if (EFI_ERROR (Status)) return Status;
+  }
+  Buf[1] = Before & 0x3F;
+  if (I2c->Write (I2c, MAX8997_I2C_BUS, MAX8997_I2C_ADDR, Buf, 2) != 2 ||
+      I2c->Read (I2c, MAX8997_I2C_BUS, MAX8997_I2C_ADDR, MAX8997_REG_LDO17CTRL, &After, 1) != 1 ||
+      After != Buf[1]) {
+    return EFI_DEVICE_ERROR;
+  }
+  gBS->Stall (100000);
   Buf[1] = MAX8997_LDO_ON_2V8;
   if (I2c->Write (I2c, MAX8997_I2C_BUS, MAX8997_I2C_ADDR, Buf, 2) != 2) {
     DEBUG ((DEBUG_ERROR, "SdCard: MAX8997 LDO17 write failed\n"));
     return EFI_DEVICE_ERROR;
   }
-  I2c->Read (I2c, MAX8997_I2C_BUS, MAX8997_I2C_ADDR, MAX8997_REG_LDO17CTRL, &After, 1);
+  if (I2c->Read (I2c, MAX8997_I2C_BUS, MAX8997_I2C_ADDR, MAX8997_REG_LDO17CTRL, &After, 1) != 1) {
+    return EFI_DEVICE_ERROR;
+  }
 
 
   gBS->Stall (20000);  // rail ramp + card power-up (SD spec: >= 1 ms)

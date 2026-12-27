@@ -5,8 +5,9 @@
 #include <Uefi.h>
 #include <Protocol/ExynosCharger.h>
 
-#define CHARGER_SMB136  0x4D
-#define CHARGER_SMB328  0x34
+#define CHARGER_SMB136   0x4D
+#define CHARGER_SMB328   0x34
+#define CHARGER_MAX8997  0x66
 
 typedef struct {
   EFI_STATUS (*Read)(UINT8 Device, UINT8 Register, UINT8 *Data, UINTN Length);
@@ -23,6 +24,8 @@ typedef struct {
   BOOLEAN               Full;
   BOOLEAN               Stopped;
   BOOLEAN               Fault;
+  BOOLEAN               WarmThrottle;
+  UINT8                 CurrentCode;
   UINT32                ChargeSeconds;
 } CHARGER;
 

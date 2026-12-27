@@ -14,16 +14,22 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
+#include <Uefi.h>
 #include <Library/BaseLib.h>
 #include <Library/DebugLib.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/IoLib.h>
 #include <Library/PcdLib.h>
 #include <Library/ResetSystemLib.h>
-#include <Library/TimerLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeLib.h>
+#include <Guid/EventGroup.h>
 
-#define EXYNOS_PMU_SWRESET  0x0400
-#define EXYNOS_PMU_INFORM2  0x0808
-#define EXYNOS_PMU_INFORM3  0x080C
+#define EXYNOS_PMU_SWRESET          0x0400
+#define EXYNOS_PMU_INFORM2          0x0808
+#define EXYNOS_PMU_INFORM3          0x080C
+#define EXYNOS_PMU_PS_HOLD_CONTROL  0x330C
+#define PS_HOLD_DATA_HIGH           BIT8
 
 //
 // sec-reboot.c: the INFORM2 magic skips the LP charging screen, INFORM3
@@ -35,6 +41,56 @@
 #define REBOOT_MODE_DOWNLOAD    1
 #define REBOOT_MODE_RECOVERY    4
 
+STATIC UINTN      mPmuBase;
+STATIC EFI_EVENT  mVirtualAddressChangeEvent;
+
+STATIC
+VOID
+EFIAPI
+ResetVirtualAddressChangeEvent (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  EfiConvertPointer (0x0, (VOID **)&mPmuBase);
+}
+
+EFI_STATUS
+EFIAPI
+ExynosResetLibConstructor (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
+{
+  EFI_STATUS  Status;
+
+  mPmuBase = (UINTN)PcdGet32 (PcdPmuBaseAddress);
+
+  if (gDS != NULL) {
+    gDS->AddMemorySpace (
+           EfiGcdMemoryTypeMemoryMappedIo,
+           mPmuBase,
+           0x10000,
+           EFI_MEMORY_UC | EFI_MEMORY_RUNTIME
+           );
+    gDS->SetMemorySpaceAttributes (
+           mPmuBase,
+           0x10000,
+           EFI_MEMORY_UC | EFI_MEMORY_RUNTIME
+           );
+  }
+
+  Status = gBS->CreateEventEx (
+                  EVT_NOTIFY_SIGNAL,
+                  TPL_NOTIFY,
+                  ResetVirtualAddressChangeEvent,
+                  NULL,
+                  &gEfiEventVirtualAddressChangeGuid,
+                  &mVirtualAddressChangeEvent
+                  );
+  return Status;
+}
+
 /**
   Record the bootloader reboot mode, then trigger the SoC software reset.
 **/
@@ -44,18 +100,23 @@ DoSwReset (
   IN UINT32  Mode
   )
 {
-  UINT32  PmuBase = PcdGet32 (PcdPmuBaseAddress);
+  UINTN  PmuBase = (mPmuBase != 0) ? mPmuBase : (UINTN)PcdGet32 (PcdPmuBaseAddress);
 
   MmioWrite32 (PmuBase + EXYNOS_PMU_INFORM2, INFORM2_NO_LPM);
+#ifdef BOARD_I9100
+  // GT-I9100 SBL treats 0x12345670 as UNKNOWN UPLOAD MODE; normal reboot expects 0.
+  MmioWrite32 (PmuBase + EXYNOS_PMU_INFORM3, (Mode == REBOOT_MODE_NONE) ? 0 : (REBOOT_MODE_PREFIX | Mode));
+#else
   MmioWrite32 (PmuBase + EXYNOS_PMU_INFORM3, REBOOT_MODE_PREFIX | Mode);
+#endif
 
   // The PMU register writes are not buffered on this path in practice, but
   // a short delay keeps the write observable before the reset lands.
   MmioWrite32 (PmuBase + EXYNOS_PMU_SWRESET, 0x1);
 
-  // Should never get here.  Spin so no code runs on a half-reset SoC.
+  // Should never get here.  Spin without touching physical TimerLib MMIO.
   for (;;) {
-    MicroSecondDelay (10);
+    CpuPause ();
   }
 }
 
@@ -83,9 +144,17 @@ ResetShutdown (
   VOID
   )
 {
-  DEBUG ((DEBUG_ERROR, "%a: shutdown is not supported yet\n", __FUNCTION__));
+  UINTN  PmuBase = (mPmuBase != 0) ? mPmuBase : (UINTN)PcdGet32 (PcdPmuBaseAddress);
+
+  // Clear INFORM2/INFORM3 so a later charger plug-in enters LPM cleanly.
+  MmioWrite32 (PmuBase + EXYNOS_PMU_INFORM2, 0);
+  MmioWrite32 (PmuBase + EXYNOS_PMU_INFORM3, 0);
+
+  // Pull PS_HOLD low; MAX8997 cuts system power immediately.
+  MmioAnd32 (PmuBase + EXYNOS_PMU_PS_HOLD_CONTROL, ~PS_HOLD_DATA_HIGH);
+
   for (;;) {
-    MicroSecondDelay (1000);
+    CpuPause ();
   }
 }
 

@@ -206,8 +206,14 @@ ReadAdc(UINT16 *Value)
   Sum = 0;
   Minimum = 0xFFF;
   Maximum = 0;
+#ifdef BOARD_I9100
+#define ADC_TEMP_CHANNEL  6
+#else
+#define ADC_TEMP_CHANNEL  7
+#endif
+
   for (Sample = 0; Sample < 7; ++Sample) {
-    MmioWrite32(ADC_BASE + 0x1C, 7);
+    MmioWrite32(ADC_BASE + 0x1C, ADC_TEMP_CHANNEL);
     MmioWrite32(ADC_BASE, BIT16 | BIT14 | (49 << 6));
     MmioWrite32(ADC_BASE, BIT16 | BIT14 | (49 << 6) | BIT0);
     for (Retry = 0; Retry < 1000; ++Retry) {

@@ -1,0 +1,24 @@
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = SdRecovery
+  FILE_GUID      = 2c1ab38a-bd75-44b6-82a9-638dd378e75c
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = UefiMain
+
+[Sources]
+  SdRecoveryApp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Exynos441xPkg/Exynos441xPkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+
+[Protocols]
+  gExynosI2cProtocolGuid
+  gExynosGpioProtocolGuid

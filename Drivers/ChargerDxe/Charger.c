@@ -17,6 +17,31 @@ WriteChecked(CHARGER *C, UINT8 Reg, UINT8 Value)
   return Status;
 }
 
+#ifdef BOARD_I9100
+STATIC EFI_STATUS
+UpdateChecked(CHARGER *C, UINT8 Reg, UINT8 Mask, UINT8 Value)
+{
+  EFI_STATUS Status;
+  UINT8 Cur;
+  UINT8 Next;
+  UINT8 Readback;
+
+  Status = C->Io.Read(C->State.ChipAddress, Reg, &Cur, 1);
+  if (EFI_ERROR(Status)) {
+    return Status;
+  }
+  Next = (UINT8)((Cur & ~Mask) | (Value & Mask));
+  Status = C->Io.Write(C->State.ChipAddress, Reg, Next);
+  if (!EFI_ERROR(Status)) {
+    Status = C->Io.Read(C->State.ChipAddress, Reg, &Readback, 1);
+    if (!EFI_ERROR(Status) && (Readback & Mask) != (Value & Mask)) {
+      Status = EFI_DEVICE_ERROR;
+    }
+  }
+  return Status;
+}
+#endif
+
 EFI_STATUS
 ChargerStop(CHARGER *C)
 {
@@ -26,6 +51,16 @@ ChargerStop(CHARGER *C)
     Status = C->Io.Gate(FALSE);
   } else if (C->State.ChipAddress == CHARGER_SMB328) {
     Status = WriteChecked(C, 0x31, 0x98);
+  } else if (C->State.ChipAddress == CHARGER_MAX8997) {
+#ifdef BOARD_I9100
+    Status = UpdateChecked(C, 0x51, 0xC0, 0x00);
+#else
+    UINT8 Value;
+    Status = C->Io.Read(CHARGER_MAX8997, 0x51, &Value, 1);
+    if (!EFI_ERROR(Status)) {
+      Status = WriteChecked(C, 0x51, (UINT8)(Value & ~0xC0));
+    }
+#endif
   } else {
     Status = EFI_UNSUPPORTED;
   }
@@ -41,10 +76,38 @@ EFI_STATUS
 ChargerDetect(CHARGER *C)
 {
   UINT8 Value;
+#ifndef BOARD_I9100
   BOOLEAN Smb136;
   BOOLEAN Smb328;
+#endif
   EFI_STATUS Status;
 
+#ifdef BOARD_I9100
+  //
+  // GT-I9100 (U1) uses the MAX8997 built-in charger directly (I2C5 0x66).
+  // Configure safe defaults: timer disabled (0x50), 4.20V float (0x52),
+  // 200 mA top-off (0x54), autostop disabled (0x55), charging off (0x51).
+  //
+  Status = C->Io.Read(CHARGER_MAX8997, 0x51, &Value, 1);
+  if (EFI_ERROR(Status)) {
+    return Status;
+  }
+  C->State.ChipAddress = CHARGER_MAX8997;
+  Status = ChargerStop(C);
+  if (!EFI_ERROR(Status)) {
+    Status = UpdateChecked(C, 0x50, 0x70, 0x70);
+  }
+  if (!EFI_ERROR(Status)) {
+    Status = UpdateChecked(C, 0x52, 0x0F, 0x00);
+  }
+  if (!EFI_ERROR(Status)) {
+    Status = UpdateChecked(C, 0x54, 0x0F, 0x0F);
+  }
+  if (!EFI_ERROR(Status)) {
+    Status = UpdateChecked(C, 0x55, 0x20, 0x00);
+  }
+  return Status;
+#else
   Smb136 = !EFI_ERROR(C->Io.Read(CHARGER_SMB136, 0x31, &Value, 1));
   Smb328 = !EFI_ERROR(C->Io.Read(CHARGER_SMB328, 0x31, &Value, 1));
   if (Smb136 == Smb328) {
@@ -69,6 +132,31 @@ ChargerDetect(CHARGER *C)
     }
   }
   return Status;
+#endif
+}
+
+STATIC UINT8
+DesiredMax8997CurrentCode(CHARGER *C)
+{
+  if (!(C->State.UsbType >= 2 && C->State.UsbType <= 5)) {
+    return 5; // USB: 450 mA
+  }
+#ifdef BOARD_I9100
+  // Smart AC charging on GT-I9100 (MAX8997 linear charger):
+  //   950 mA (code 15) when cool and < 90%,
+  //   650 mA (code 9) when warm (NTC ADC <= 460, release >= 500) or >= 90%.
+  if (C->State.ThermistorAdc <= 460) {
+    C->WarmThrottle = TRUE;
+  } else if (C->State.ThermistorAdc >= 500) {
+    C->WarmThrottle = FALSE;
+  }
+  if (C->WarmThrottle || C->State.Percent >= 90) {
+    return 9;  // 650 mA
+  }
+  return 15;   // 950 mA
+#else
+  return 9;    // 650 mA
+#endif
 }
 
 STATIC EFI_STATUS
@@ -90,6 +178,30 @@ EnableCharging(CHARGER *C)
 
   Status = C->Io.Watchdog(TRUE);
   if (EFI_ERROR(Status)) {
+    return Status;
+  }
+  if (C->State.ChipAddress == CHARGER_MAX8997) {
+    // MBCCTRL4 (0x53): 200 + val*50 mA -> 15 (950 mA) / 9 (650 mA) for AC, 5 (450 mA) for USB.
+    UINT8 CurrentCode = DesiredMax8997CurrentCode(C);
+#ifdef BOARD_I9100
+    Status = UpdateChecked(C, 0x53, 0x0F, CurrentCode);
+    if (!EFI_ERROR(Status)) {
+      Status = UpdateChecked(C, 0x51, 0xC0, 0xC0);
+    }
+#else
+    UINT8 Ctrl2;
+    Status = WriteChecked(C, 0x53, CurrentCode);
+    if (!EFI_ERROR(Status)) {
+      Status = C->Io.Read(CHARGER_MAX8997, 0x51, &Ctrl2, 1);
+    }
+    if (!EFI_ERROR(Status)) {
+      Status = WriteChecked(C, 0x51, (UINT8)((Ctrl2 & ~0xC0) | 0xC0));
+    }
+#endif
+    if (!EFI_ERROR(Status)) {
+      C->CurrentCode = CurrentCode;
+      C->State.Enabled = TRUE;
+    }
     return Status;
   }
   Profile = C->State.ChipAddress == CHARGER_SMB136 ? Smb136 : Smb328;
@@ -133,7 +245,14 @@ ReadBattery(CHARGER *C, BOOLEAN *Allowed)
     return Status;
   }
   C->State.UsbType = Source & 7;
-  if ((Presence & BIT2) != 0 || (Source & BIT6) == 0) {
+  if ((Source & BIT6) == 0) {
+    C->State.UsbType = 0;
+    C->Full = FALSE;
+    C->ChargeSeconds = 0;
+  }
+  if ((Presence & BIT2) != 0) {
+    C->State.Millivolts = 0;
+    C->State.Percent = 0;
     C->Full = FALSE;
     C->ChargeSeconds = 0;
     return EFI_SUCCESS;
@@ -158,6 +277,10 @@ ReadBattery(CHARGER *C, BOOLEAN *Allowed)
     return EFI_DEVICE_ERROR;
   }
   C->State.Percent = Data[1];
+  // The menu still needs the fuel gauge on battery power.
+  if ((Source & BIT6) == 0) {
+    return EFI_SUCCESS;
+  }
   Status = C->Io.Adc(&C->State.ThermistorAdc);
   if (EFI_ERROR(Status)) {
     return Status;
@@ -167,10 +290,17 @@ ReadBattery(CHARGER *C, BOOLEAN *Allowed)
   } else if (C->State.Millivolts < 4130) {
     C->Full = FALSE;
   }
+#ifdef BOARD_I9100
+  *Allowed = !C->Full && C->State.ThermistorAdc >= 350 &&
+             C->State.ThermistorAdc <= 1800 && (Source & BIT3) == 0 &&
+             ((C->State.UsbType == 1 && C->UsbConfigured) ||
+              (C->State.UsbType >= 2 && C->State.UsbType <= 5));
+#else
   *Allowed = !C->Full && C->State.ThermistorAdc >= 630 &&
              C->State.ThermistorAdc <= 1557 && (Source & BIT3) == 0 &&
              ((C->State.UsbType == 1 && C->UsbConfigured) ||
               (C->State.UsbType >= 2 && C->State.UsbType <= 5));
+#endif
   return EFI_SUCCESS;
 }
 
@@ -181,6 +311,7 @@ ChargerPoll(CHARGER *C)
   EFI_STATUS StopStatus;
   BOOLEAN Allowed;
   UINT8 Extra;
+  UINT8 PreviousSource = C->State.UsbType;
 
   if (C->Stopped) {
     return;
@@ -188,16 +319,51 @@ ChargerPoll(CHARGER *C)
   Status = ReadBattery(C, &Allowed);
   if (EFI_ERROR(Status) || !Allowed || C->Fault || C->ChargeSeconds >= 4 * 60 * 60) {
     StopStatus = ChargerStop(C);
+    // A completed cycle gets a fresh budget for the next top-up. Never
+    // restart a timed-out cycle on voltage noise or a transient I/O error.
+    if (!EFI_ERROR(Status) && !EFI_ERROR(StopStatus) && C->Full &&
+        !C->Fault && C->ChargeSeconds < 4 * 60 * 60) {
+      C->ChargeSeconds = 0;
+    }
     C->State.Error = EFI_ERROR(Status) ? Status : StopStatus;
     return;
   }
+  // Reapply the source-specific current limit on a live AC/USB change.
+  if (C->State.Enabled && PreviousSource != C->State.UsbType) {
+    Status = ChargerStop(C);
+    if (EFI_ERROR(Status)) {
+      C->Fault = TRUE;
+      C->State.Error = Status;
+      return;
+    }
+  }
   if (!C->State.Enabled) {
     Status = EnableCharging(C);
+  } else if (C->State.ChipAddress == CHARGER_MAX8997) {
+    UINT8 Desired = DesiredMax8997CurrentCode(C);
+    if (Desired != C->CurrentCode) {
+#ifdef BOARD_I9100
+      Status = UpdateChecked(C, 0x53, 0x0F, Desired);
+#else
+      Status = WriteChecked(C, 0x53, Desired);
+#endif
+      if (!EFI_ERROR(Status)) {
+        C->CurrentCode = Desired;
+      }
+    }
   }
   if (!EFI_ERROR(Status)) {
-    Status = C->Io.Read(C->State.ChipAddress, 0x36, &C->State.Status, 1);
+    if (C->State.ChipAddress == CHARGER_MAX8997) {
+      Status = C->Io.Read(CHARGER_MAX8997, 0x10, &C->State.Status, 1);
+      if (!EFI_ERROR(Status)) {
+        // MAX8997 STATUS4: BIT1 = DCINOK, BIT2 = DETBAT (1 = absent)
+        C->State.Charging = (C->State.Status & BIT1) != 0 && (C->State.Status & BIT2) == 0;
+      }
+    } else {
+      Status = C->Io.Read(C->State.ChipAddress, 0x36, &C->State.Status, 1);
+    }
   }
-  if (!EFI_ERROR(Status)) {
+  if (!EFI_ERROR(Status) && C->State.ChipAddress != CHARGER_MAX8997) {
     if (C->State.ChipAddress == CHARGER_SMB136) {
       Status = C->Io.Read(CHARGER_SMB136, 0x39, &Extra, 1);
       C->State.Charging = !EFI_ERROR(Status) && (Extra & BIT0) != 0;
@@ -212,9 +378,12 @@ ChargerPoll(CHARGER *C)
       Status = C->Io.Write(CHARGER_SMB328, 0x30, 0xAA);
     }
   }
-  if (!EFI_ERROR(Status) && (C->State.Status & 0xC0) == 0xC0) {
+  if (!EFI_ERROR(Status) && C->State.ChipAddress != CHARGER_MAX8997 && (C->State.Status & 0xC0) == 0xC0) {
     C->Full = TRUE;
     Status = ChargerStop(C);
+    if (!EFI_ERROR(Status)) {
+      C->ChargeSeconds = 0;
+    }
   } else if (!EFI_ERROR(Status)) {
     Status = C->Io.Watchdog(TRUE);
     ++C->ChargeSeconds;

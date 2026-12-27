@@ -92,11 +92,19 @@ BuildSmbiosTable (
   Type1->Family = 6;
   Cursor += sizeof (SMBIOS_TABLE_TYPE1);
   Cursor = SmbiosAppendString (Cursor, "Samsung Electronics");
+#ifdef BOARD_I9100
+  Cursor = SmbiosAppendString (Cursor, "GT-I9100");
+  Cursor = SmbiosAppendString (Cursor, "1.0");
+  Cursor = SmbiosAppendString (Cursor, "Not Specified");
+  Cursor = SmbiosAppendString (Cursor, "GT-I9100");
+  Cursor = SmbiosAppendString (Cursor, "Galaxy S II");
+#else
   Cursor = SmbiosAppendString (Cursor, "GT-N7000");
   Cursor = SmbiosAppendString (Cursor, "1.0");
   Cursor = SmbiosAppendString (Cursor, "Not Specified");
   Cursor = SmbiosAppendString (Cursor, "GT-N7000");
   Cursor = SmbiosAppendString (Cursor, "Galaxy Note");
+#endif
   Cursor = SmbiosEndStrings (Cursor);
 
   Type4 = (SMBIOS_TABLE_TYPE4 *)Cursor;

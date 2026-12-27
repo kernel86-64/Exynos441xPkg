@@ -1,0 +1,44 @@
+#
+#  Park the secondary Exynos4210 core and install the MADT.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = Exynos4210MpParkDxe
+  FILE_GUID      = 65c0f2a4-3b7d-4d6e-8c71-0a7b6f4210d1
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+
+  ENTRY_POINT    = MpParkDxeInitialize
+
+[Sources.common]
+  MpParkDxe.c
+  Park.S
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Exynos441xPkg/Exynos441xPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  IoLib
+  PcdLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiAcpiTableProtocolGuid
+
+[FixedPcd]
+  gExynos441xPkgTokenSpaceGuid.PcdPmuBaseAddress
+
+[Depex]
+  gEfiAcpiTableProtocolGuid

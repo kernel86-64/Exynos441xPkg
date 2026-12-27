@@ -21,6 +21,7 @@ WITHOUT WARRANTIES OR REPRESENTATIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED.
 **/
 
 #include <Uefi.h>
+#include "../../workspace/LogoSize.h"
 
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -92,12 +93,26 @@ GetImage (
   *OffsetX   = mLogos[Current].OffsetX;
   *OffsetY   = mLogos[Current].OffsetY;
 
-  return mHiiImageEx->GetImageEx (
+  EFI_STATUS Status = mHiiImageEx->GetImageEx (
                         mHiiImageEx,
                         mHiiHandle,
                         mLogos[Current].ImageId,
                         Image
                         );
+  if (!EFI_ERROR (Status) && Image->Width >= LOGO_WIDTH && Image->Height >= LOGO_HEIGHT) {
+    // Match the SEC splash and fit the 480-pixel panel. Compact in place.
+    UINTN Width = Image->Width;
+    UINTN Height = Image->Height;
+    Image->Width = LOGO_WIDTH;
+    Image->Height = LOGO_HEIGHT;
+    for (UINTN Y = 0; Y < Image->Height; ++Y) {
+      UINTN SrcRow = (Y * Height / LOGO_HEIGHT) * Width;
+      for (UINTN X = 0; X < Image->Width; ++X) {
+        Image->Bitmap[Y * Image->Width + X] = Image->Bitmap[SrcRow + X * Width / LOGO_WIDTH];
+      }
+    }
+  }
+  return Status;
 }
 
 EDKII_PLATFORM_LOGO_PROTOCOL  mPlatformLogo = { GetImage };

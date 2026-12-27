@@ -157,7 +157,11 @@ TouchDxeInitialize (
   // Either one alone is still a pointer.
   //
   TouchStatus = MxtTouchInit ();
+#ifdef BOARD_I9100
+  PenStatus   = EFI_UNSUPPORTED;
+#else
   PenStatus   = WacomPenInit ();
+#endif
   if (EFI_ERROR (TouchStatus) && EFI_ERROR (PenStatus)) {
     return TouchStatus;
   }

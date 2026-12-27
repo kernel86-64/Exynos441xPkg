@@ -1,4 +1,4 @@
-# Exynos441xPkg for GT-N7000
+# Exynos441xPkg for GT-I9100, GT-N7000 and QEMU SMDKC210
 
 EDK II firmware for Samsung Exynos4, currently tested on the Galaxy Note
 GT-N7000 (Exynos4210, Cortex-A9). This fork is maintained at
@@ -20,7 +20,13 @@ mapping avoids changing coherency state inherited from the bootloader.
 
 ## Build
 
-Place this package and EDK II in the same parent directory. The tested EDK
+Place this package, EDK II and [SimpleInit-Metro](https://github.com/kernel86-64/SimpleInit-Metro) (`metro` branch) in the same parent directory:
+
+```bash
+git clone -b metro --recursive https://github.com/kernel86-64/SimpleInit-Metro.git
+```
+
+The tested EDK
 II baseline is `edk2-stable202508`, commit
 `d46aa46c8361194521391aa581593e556c707c6e`. Required tools include Clang/LLD,
 LLVM ar/objcopy, GCC/G++, make, Python 3 and ACPICA `iasl` on PATH.
@@ -38,7 +44,7 @@ git submodule update --init --depth 1 \
 make -C BaseTools -j8 CC='gcc -std=gnu17' \
   EXTRA_OPTFLAGS=-Wno-error=unused-but-set-variable
 cd ../Exynos441xPkg
-make -C BootShim UEFI_BASE=0x41000000 UEFI_SIZE=0x00100000 \
+make -C BootShim UEFI_BASE=0x41000000 UEFI_SIZE=0x00400000 \
   CC='clang --target=arm-none-eabi' OBJCOPY=llvm-objcopy
 CCACHE_DISABLE=1 ./build.sh
 ```
@@ -47,19 +53,31 @@ The GNU C dialect and warning option above allow these BaseTools to build
 with GCC 16. The package's build script applies its existing GenFw ARM
 relocation and English collation patches to the EDK II checkout. ACPI
 linking explicitly uses LLD without PIE. `PACKAGES_PATH` can be supplied
-by the caller; its default requires only EDK II and this package's parent.
+by the caller; its default includes the sibling `SimpleInit-Metro` checkout.
 
-The output is `Artifacts/bootpayload.bin`: the 576-byte BootShim followed
-by the 1 MiB firmware device. The original known-working firmware was kept
-separately during testing. To install from Samsung Download Mode:
+All profiles boot SimpleInit when GOP is present. The build packs the
+platform bitmap for PrePi, before DXE decompression. LogoDxe supplies the
+same 432×158 image to BootLogoLib and SimpleInit. Continue Boot searches
+for Windows Boot Manager on the available file systems. The Shell remains
+available separately for startup.nsh and recovery.
 
-```sh
-heimdall flash --KERNEL Artifacts/bootpayload.bin
-```
+| Command | Target | Saved image in Artifacts/ |
+| --- | --- | --- |
+| `./build.sh --i9100` | Galaxy S II | `bootpayload-i9100.bin` |
+| `./build.sh` | Galaxy Note | `bootpayload-n7000.bin` |
+| `./build.sh --smdkc210` | QEMU | `bootpayload-smdkc210.bin` |
 
-The built-in EFI Shell can run `startup.nsh` from the microSD without a
-keyboard. LiberNT's EFI loader and firmware diagnostic applications can
-be launched through this mechanism.
+The latest build also updates `bootpayload.bin` (BootShim + 4 MiB FD),
+`bootpayload.target`, its checksum and build-info.json. For Samsung
+Download Mode use the named image matching the phone, for example
+`heimdall flash --KERNEL Artifacts/bootpayload-n7000.bin` on GT-N7000.
+
+The phone menu reads the fuel gauge every two seconds, even on battery
+power. Offline charging displays the source's configured charge current,
+not a measured net battery current. On I9100 the USB profile is 450 mA
+and the wall charger profile is 650 mA. At 4200 mV the charger stops.
+After a successful full cycle a new top-up is allowed below 4130 mV.
+A four-hour timeout without completion still requires unplugging.
 
 ## Hardware validation
 
@@ -127,8 +145,11 @@ coordinate scaling, pressure saturation, pen hover, pen priority, release and
 event consumption. It does not emulate I2C transfers or hardware interrupts.
 
 `./build.sh --smdkc210` selects the Cortex-A9 QEMU firmware profile and omits
-phone-only touch, keypad and USB device drivers. This profile uses zero EFI
-Shell startup delay for bounded headless tests. LiberNT's `arm_smdkc210_boot`
+phone-only touch, keypad and USB device drivers. UART0 provides menu input through the serial terminal.
+Without a GOP the firmware falls back to Shell directly. With GOP and no
+Windows loader the menu countdown precedes the Shell fallback. QEMU has
+no phone charger or USB device protocol, so battery readings and UMS
+transfers require real hardware. LiberNT's `arm_smdkc210_boot`
 trampoline configures the emulated FIMD before this firmware starts; CPU-executed
 MMIO writes replace the old generic-loader register presets that were not
 retained. The `--stage startup` harness has reached the 800x1280 lock screen,
