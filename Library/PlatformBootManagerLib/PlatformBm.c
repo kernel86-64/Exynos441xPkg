@@ -23,6 +23,7 @@
 #include <Library/UefiLib.h>
 
 #include <Protocol/DevicePath.h>
+#include <Protocol/ExynosBacklight.h>
 #include <Protocol/ExynosCharger.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/KeypadDevice.h>
@@ -378,7 +379,7 @@ DrawOfflineChargingScreen (
   IN UINTN                         AnimPhase
   )
 {
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  White  = { 0x38, 0x38, 0x38, 0 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  White  = { 0x70, 0x70, 0x70, 0 };
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Black  = { 0x00, 0x00, 0x00, 0 };
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fill;
   UINT32                         W;
@@ -429,11 +430,11 @@ DrawOfflineChargingScreen (
     }
 
     if (Pct <= 15) {
-      Fill.Red = 0x50; Fill.Green = 0x10; Fill.Blue = 0x10; Fill.Reserved = 0;
+      Fill.Red = 0xA0; Fill.Green = 0x20; Fill.Blue = 0x20; Fill.Reserved = 0;
     } else if (Pct <= 40) {
-      Fill.Red = 0x50; Fill.Green = 0x40; Fill.Blue = 0x0C; Fill.Reserved = 0;
+      Fill.Red = 0xA0; Fill.Green = 0x80; Fill.Blue = 0x18; Fill.Reserved = 0;
     } else {
-      Fill.Red = 0x0C; Fill.Green = 0x48; Fill.Blue = 0x18; Fill.Reserved = 0;
+      Fill.Red = 0x18; Fill.Green = 0x90; Fill.Blue = 0x30; Fill.Reserved = 0;
     }
 
     FillH = ((InnerH - 8) * Pct) / 100;
@@ -502,6 +503,7 @@ RunOfflineCharging (
 {
   EFI_STATUS                    Status;
   EXYNOS_CHARGER_PROTOCOL       *Charger;
+  EXYNOS_BACKLIGHT_PROTOCOL     *Backlight = NULL;
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
   EXYNOS_CHARGER_STATE          State;
   EFI_INPUT_KEY                 Key;
@@ -520,6 +522,12 @@ RunOfflineCharging (
   }
 
   gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
+  if (!EFI_ERROR (gBS->LocateProtocol (&gExynosBacklightProtocolGuid, NULL, (VOID **)&Backlight)) &&
+      (Backlight != NULL))
+  {
+    // Hardware minimum AMOLED brightness (30 cd/m^2) during offline charging
+    Backlight->SetBrightness (Backlight, 0);
+  }
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   gBS->CreateEvent (EVT_TIMER, 0, NULL, NULL, &TickEvent);
 
@@ -558,6 +566,9 @@ RunOfflineCharging (
         }
         MmioWrite32 (EXYNOS4_PMU_INFORM2, 0);
         SetCpuCoreDivider (SavedDivCpu0);
+        if (Backlight != NULL) {
+          Backlight->SetBrightness (Backlight, 70);
+        }
         return;
       } else {
         IdleTicks = 0;

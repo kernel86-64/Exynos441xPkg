@@ -158,6 +158,11 @@ DisplayBlt(
   return RETURN_ERROR(Status) ? EFI_INVALID_PARAMETER : EFI_SUCCESS;
 }
 
+VOID
+Ld9040InstallBacklightProtocol (
+  IN EFI_HANDLE  DisplayHandle
+  );
+
 EFI_STATUS
 EFIAPI
 SimpleFbDxeInitialize(
@@ -284,6 +289,8 @@ SimpleFbDxeInitialize(
       &gEfiGraphicsOutputProtocolGuid, &mDisplay, NULL);
 
   ASSERT_EFI_ERROR(Status);
+
+  Ld9040InstallBacklightProtocol(hUEFIDisplayHandle);
 
   return Status;
 }

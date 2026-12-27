@@ -44,3 +44,4 @@
   gEfiGraphicsOutputProtocolGuid
   gEFIDroidKeypadDeviceProtocolGuid
   gExynosChargerProtocolGuid
+  gExynosBacklightProtocolGuid
