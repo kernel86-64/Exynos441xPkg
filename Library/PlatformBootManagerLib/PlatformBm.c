@@ -379,7 +379,7 @@ DrawOfflineChargingScreen (
   IN UINTN                         AnimPhase
   )
 {
-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  White  = { 0x70, 0x70, 0x70, 0 };
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  White  = { 0xE0, 0xE0, 0xE0, 0 };
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Black  = { 0x00, 0x00, 0x00, 0 };
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fill;
   UINT32                         W;
@@ -430,11 +430,11 @@ DrawOfflineChargingScreen (
     }
 
     if (Pct <= 15) {
-      Fill.Red = 0xA0; Fill.Green = 0x20; Fill.Blue = 0x20; Fill.Reserved = 0;
+      Fill.Red = 0xE0; Fill.Green = 0x28; Fill.Blue = 0x28; Fill.Reserved = 0;
     } else if (Pct <= 40) {
-      Fill.Red = 0xA0; Fill.Green = 0x80; Fill.Blue = 0x18; Fill.Reserved = 0;
+      Fill.Red = 0xE8; Fill.Green = 0xB8; Fill.Blue = 0x20; Fill.Reserved = 0;
     } else {
-      Fill.Red = 0x18; Fill.Green = 0x90; Fill.Blue = 0x30; Fill.Reserved = 0;
+      Fill.Red = 0x20; Fill.Green = 0xD0; Fill.Blue = 0x40; Fill.Reserved = 0;
     }
 
     FillH = ((InnerH - 8) * Pct) / 100;
@@ -458,7 +458,7 @@ DrawOfflineChargingScreen (
     SrcStr = (State->UsbType == 1) ? L"USB 500 mA" :
              (State->UsbType >= 2 && State->UsbType <= 5) ? L" AC 500 mA" : L"          ";
 #endif
-    Out->SetAttribute (Out, EFI_TEXT_ATTR (EFI_DARKGRAY, EFI_BLACK));
+    Out->SetAttribute (Out, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
     Out->SetCursorPosition (Out, (Columns - 13) / 2, Rows - 4);
     if (State->Millivolts != 0) {
       Print (L"%3u%%  %4u mV", State->Percent, State->Millivolts);
