@@ -108,7 +108,11 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
     }
 
     //
-    // FIMD0 + Mali-400 (Phase 1 Display-Only KMDOD: FIMD0 + Combiner + VSync GSI 43).
+    // FIMD0 + Mali-400 MP4 (EXYN0007).
+    // Phase 1 KMDOD consumes FIMD0, Combiner and VSync GSI 43.  Phase 2 also
+    // consumes the G3D PMU, the ten Utgard IRQs and the MAX8997 BUCK3 link on
+    // I2C5 (see drivers/exynosgpu/docs/phase2.md).  Phase 1 tolerates the
+    // additional descriptors and ignores them.
     //
     Device (GPU0)
     {
@@ -120,6 +124,23 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
         Memory32Fixed (ReadWrite, 0x13000000, 0x00010000)
         Memory32Fixed (ReadWrite, 0x10440000, 0x00001000)
         Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 43 }
+#ifdef BOARD_I9100
+        // PMU G3D (0x10023c60..0x10023c7f); do not touch MFC 0x10023c40.
+        Memory32Fixed (ReadWrite, 0x10023C60, 0x00000020)
+        // GP, GP MMU, PP0, PP0 MMU, PP1, PP1 MMU, PP2, PP2 MMU, PP3, PP3 MMU.
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 159 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 154 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 155 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 150 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 156 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 151 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 157 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 152 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 158 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 153 }
+        I2cSerialBus (0x0066, ControllerInitiated, 100000,
+                      AddressingMode7Bit, "\\_SB.I2C5", 0, ResourceConsumer, , )
+#endif
       })
     }
 #endif
@@ -172,6 +193,22 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
           Package (5) { 1, 2, 1, 0x0C, 0xE9 },
           Package (5) { 1, 3, 1, 0x0C, 0xEA }
         }
+      })
+    }
+
+    //
+    // I2C5 (0x138B0000, SPI 63 -> GIC 95): MAX8997 PMIC @0x66/0x25.
+    // Phase 2 opens the 0x66 target through SPB to verify BUCK3; exynosbatt
+    // remains the charger/MUIC owner of the same bus.
+    //
+    Device (I2C5)
+    {
+      Name (_HID, "EXYN0002")
+      Name (_UID, 5)
+      Method (_STA) { Return (0xF) }
+      Name (_CRS, ResourceTemplate () {
+        Memory32Fixed (ReadWrite, 0x138B0000, 0x00001000)
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 95 }
       })
     }
 
