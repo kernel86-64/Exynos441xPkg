@@ -110,7 +110,7 @@
   ReportStatusCodeLib|MdeModulePkg/Library/DxeReportStatusCodeLib/DxeReportStatusCodeLib.inf
   DxeServicesLib|MdePkg/Library/DxeServicesLib/DxeServicesLib.inf
 
-  RealTimeClockLib|EmbeddedPkg/Library/VirtualRealTimeClockLib/VirtualRealTimeClockLib.inf
+  RealTimeClockLib|Exynos441xPkg/Library/ExynosRtcLib/ExynosRtcLib.inf
   TimeBaseLib|EmbeddedPkg/Library/TimeBaseLib/TimeBaseLib.inf
 
   # Framebuffer GOP backing
@@ -326,7 +326,7 @@
   # the FIMD window registers the bootloader left programmed.  Portrait panel:
   # 800 wide, 1280 tall.
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferAddress|0x0
-!if $(BOARD_I9100) == TRUE
+!if ($(BOARD_I9100) == TRUE) || ($(SMDKC210_QEMU) == TRUE)
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferWidth|480
   gExynos441xPkgTokenSpaceGuid.PcdFrameBufferHeight|800
 !else
@@ -346,7 +346,7 @@
   # otherwise GraphicsConsole's CheckModeSupported never matches and it falls
   # back to its 800x600 default.
   #
-!if $(BOARD_I9100) == TRUE
+!if ($(BOARD_I9100) == TRUE) || ($(SMDKC210_QEMU) == TRUE)
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|480
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|800
   gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution|480

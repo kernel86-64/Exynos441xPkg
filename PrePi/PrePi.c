@@ -115,6 +115,19 @@ PrePiMain (
 
   BootParamsLog ();
 
+  {
+    UINT32  Actlr, Sctlr;
+    __asm__ __volatile__ ("mrc p15, 0, %0, c1, c0, 1" : "=r" (Actlr));
+    __asm__ __volatile__ ("mrc p15, 0, %0, c1, c0, 0" : "=r" (Sctlr));
+    DEBUG ((
+      EFI_D_ERROR,
+      "CPU0: ACTLR=0x%08x SCTLR=0x%08x SCU=0x%08x\n",
+      Actlr,
+      Sctlr,
+      MmioRead32 (0x10500000)
+      ));
+  }
+
   DEBUG((
         EFI_D_INFO | EFI_D_LOAD,
         "UEFI Memory Base = 0x%p, Stack Base = 0x%p\n",
@@ -355,6 +368,58 @@ CEntryPoint (
 
   // Data Cache enabled on Primary core when MMU is enabled.
   ArmDisableDataCache ();
+
+  //
+  // Clean & invalidate L1 D-cache by set/way (Cortex-A9: 4 ways x 256 sets,
+  // 32-byte line), enable SCU, and set ACTLR.SMP | ACTLR.FW on CPU0 while
+  // D-cache and MMU are off.  Per Cortex-A9 TRM DDI 0388 §4.3.10, with
+  // ACTLR.SMP=0 all Inner Cacheable Shareable (S=1) memory — used by Windows
+  // winload.efi and ntoskrnl.exe for all RAM — is treated as Non-cacheable!
+  //
+  {
+    UINT32  Way, Set, Sw, Actlr;
+    for (Way = 0; Way < 4; Way++) {
+      for (Set = 0; Set < 256; Set++) {
+        Sw = (Way << 30) | (Set << 5);
+        __asm__ __volatile__ ("mcr p15, 0, %0, c7, c14, 2" :: "r" (Sw) : "memory");
+      }
+    }
+    ArmDataSynchronizationBarrier ();
+
+    if ((MmioRead32 (0x10500000) & 1U) == 0) {
+      MmioWrite32 (0x1050000C, 0x0000FFFFU);                   // SCU_INV_ALL
+      MmioWrite32 (0x10500000, MmioRead32 (0x10500000) | 1U);  // SCU_ENABLE
+      ArmDataSynchronizationBarrier ();
+    }
+
+    __asm__ __volatile__ ("mrc p15, 0, %0, c1, c0, 1" : "=r" (Actlr));
+    Actlr |= (1U << 6) | (1U << 0);  // SMP | FW (broadcast cache/TLB ops)
+    __asm__ __volatile__ ("mcr p15, 0, %0, c1, c0, 1" :: "r" (Actlr));
+
+    // Cortex-A9 SMP errata (742230, 743622, 751472) on Diagnostic Control Register
+    {
+      UINT32 Midr, Diag, Mask = (1U << 22);
+      __asm__ __volatile__ ("mrc p15, 0, %0, c0, c0, 0" : "=r" (Midr));
+      if ((Midr & 0xFF0FFFF0U) == 0x410FC090U) {
+        UINT32 Var = (Midr >> 20) & 0xFU;
+        UINT32 Rev = Midr & 0xFU;
+        if (Var <= 2) {
+          Mask |= (1U << 11);
+        }
+        if ((Var == 1 && Rev <= 3) || (Var == 2 && Rev <= 2)) {
+          Mask |= (1U << 4);
+        }
+        __asm__ __volatile__ ("mrc p15, 0, %0, c15, c0, 1" : "=r" (Diag));
+        if ((Diag & Mask) != Mask) {
+          Diag |= Mask;
+          __asm__ __volatile__ ("mcr p15, 0, %0, c15, c0, 1" :: "r" (Diag));
+        }
+      }
+    }
+    ArmDataSynchronizationBarrier ();
+    ArmInstructionSynchronizationBarrier ();
+  }
+
   // Invalidate instruction cache
   ArmInvalidateInstructionCache ();
   // Enable Instruction Caches on all cores.

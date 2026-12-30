@@ -23,6 +23,14 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
     }
 
 #ifdef SMDKC210_QEMU
+    // QEMU-only emulated mobile buttons (qemubtn.sys, HID PDC collection).
+    Device (BTNQ)
+    {
+      Name (_HID, "EXYN000B")
+      Name (_UID, 0)
+      Method (_STA) { Return (0xF) }
+    }
+
     Device (EHC0)
     {
       Name (_HID, "PNP0D20")
@@ -47,7 +55,7 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
       })
     }
 
-#ifdef BOARD_I9100
+#if defined(BOARD_I9100) || defined(SMDKC210_QEMU)
     //
     // Clock Management Unit (CMU): gate/rate service for Windows drivers.
     //
@@ -62,7 +70,65 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
     }
 
     //
-    // GPIO part 2 (0x11000000): GPX0 (EINT0..7, SPI 16..23 -> GIC 48..55).
+    // Battery / charger miniclass (exynosbatt.sys): MAX8997 on I2C5,
+    // MAX17042 on GPY4[0:1], ADC thermistor channel 6.  The driver maps
+    // the fixed Exynos4210 windows itself; no _CRS to avoid overlapping
+    // CLK0/GPIO2 resource claims.
+    //
+    Device (BAT0)
+    {
+      Name (_HID, "EXYN0009")
+      Name (_UID, 0)
+      Method (_STA) { Return (0xF) }
+    }
+
+    //
+    // Native Windows PPM Processor Devices (matching MADT GICC UIDs 0 and 1)
+    // and Exynos 4210 Power Engine Plugin (exynospep.sys: C1 WFI + APLL DVFS).
+    //
+    Device (CPU0)
+    {
+      Name (_HID, "ACPI0007")
+      Name (_UID, 0)
+      Method (_STA) { Return (0xF) }
+    }
+
+    Device (CPU1)
+    {
+      Name (_HID, "ACPI0007")
+      Name (_UID, 1)
+      Method (_STA) { Return (0xF) }
+    }
+
+    Device (PEP0)
+    {
+      Name (_HID, "EXYN000A")
+      Name (_UID, 0)
+      Method (_STA) { Return (0xF) }
+    }
+
+    //
+    // FIMD0 + Mali-400 (Phase 1 Display-Only KMDOD: FIMD0 + Combiner + VSync GSI 43).
+    //
+    Device (GPU0)
+    {
+      Name (_HID, "EXYN0007")
+      Name (_UID, 0)
+      Method (_STA) { Return (0xF) }
+      Name (_CRS, ResourceTemplate () {
+        Memory32Fixed (ReadWrite, 0x11C00000, 0x00020000)
+        Memory32Fixed (ReadWrite, 0x13000000, 0x00010000)
+        Memory32Fixed (ReadWrite, 0x10440000, 0x00001000)
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 43 }
+      })
+    }
+#endif
+
+#ifdef BOARD_I9100
+    //
+    // GPIO part 2 (0x11000000), 2 banks x 16 pins:
+    //   Bank 0 (pins  0..15, GIC 52 / EINT4):     pins 0..7 = GPX0[0..7] (TCH0 = pin 4)
+    //   Bank 1 (pins 16..31, GIC 64 / EINT16_31): pins 16..23 = GPX2[0..7], pins 24..31 = GPX3[0..7]
     //
     Device (GPI0)
     {
@@ -71,14 +137,41 @@ DefinitionBlock ("DSDT.aml", "DSDT", 2, "SAMSNG", "EXY4210 ", 1)
       Method (_STA) { Return (0xF) }
       Name (_CRS, ResourceTemplate () {
         Memory32Fixed (ReadWrite, 0x11000000, 0x00001000)
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 48 }
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 49 }
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 50 }
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 51 }
         Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 52 }
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 53 }
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 54 }
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 55 }
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 64 }
+      })
+    }
+
+    //
+    // Windows 10 Mobile Hardware Button Array (hidinterrupt.sys -> buttonconverter.sys):
+    //   Power    = GPX2[7] (pin 23)
+    //   Home     = GPX3[5] (pin 29)
+    //   Vol Up   = GPX2[0] (pin 16)
+    //   Vol Down = GPX2[1] (pin 17)
+    //
+    Device (BTNS)
+    {
+      Name (_HID, "ACPI0011")
+      Name (_UID, 0)
+      // Disabled: all 6 buttons (Power/Home/Vol+/Vol-/Back/Menu) are reported
+      // cleanly through mxt540e's Portable Device Control HID collection
+      // (buttonconverter.sys) with 20ms debouncing and zero Bank-1 IRQ storms.
+      Method (_STA) { Return (0) }
+      Name (_CRS, ResourceTemplate () {
+        GpioInt (Edge, ActiveBoth, Exclusive, PullUp, 0, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 23 }
+        GpioInt (Edge, ActiveBoth, Exclusive, PullUp, 0, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 29 }
+        GpioInt (Edge, ActiveBoth, Exclusive, PullUp, 0, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 16 }
+        GpioInt (Edge, ActiveBoth, Exclusive, PullUp, 0, "\\_SB.GPI0", 0, ResourceConsumer, , ) { 17 }
+      })
+      Name (_DSD, Package () {
+        ToUUID ("fa6bd625-9ce8-470d-a2c7-b3ca36c4282e"),
+        Package () {
+          Package (5) { 0, 1, 0, 0x01, 0x0D },
+          Package (5) { 1, 0, 1, 0x01, 0x81 },
+          Package (5) { 1, 1, 1, 0x07, 0xE3 },
+          Package (5) { 1, 2, 1, 0x0C, 0xE9 },
+          Package (5) { 1, 3, 1, 0x0C, 0xEA }
+        }
       })
     }
 

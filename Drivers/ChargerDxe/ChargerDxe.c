@@ -266,23 +266,23 @@ STATIC VOID EFIAPI
 Poll(EFI_EVENT Event, VOID *Context)
 {
   ChargerPoll(&mCharger);
+  mCharger.State.Polled = TRUE;
   if ((mLogTicks++ % 30) == 0) {
-    DEBUG((DEBUG_ERROR, "Charger: chip=%02x source=%u battery=%umV %u%% adc=%u enabled=%u active=%u status=%02x error=%r\n",
+    DEBUG((DEBUG_ERROR, "Charger: chip=%02x source=%u battery=%umV %u%% adc=%u enabled=%u active=%u status=%02x crit=%u emerg=%u cur=%dmA error=%r\n",
            mCharger.State.ChipAddress, mCharger.State.UsbType, mCharger.State.Millivolts,
            mCharger.State.Percent, mCharger.State.ThermistorAdc, mCharger.State.Enabled,
-           mCharger.State.Charging, mCharger.State.Status, mCharger.State.Error));
+           mCharger.State.Charging, mCharger.State.Status, mCharger.State.Critical,
+           mCharger.State.Emergency, mCharger.State.CurrentValid ? mCharger.State.CurrentMa : 0,
+           mCharger.State.Error));
   }
 }
 
 STATIC VOID EFIAPI
 Exit(EFI_EVENT Event, VOID *Context)
 {
-  EFI_STATUS Status;
-
   gBS->SetTimer(mPollEvent, TimerCancel, 0);
   mCharger.Stopped = TRUE;
-  Status = ChargerStop(&mCharger);
-  DEBUG((DEBUG_ERROR, "Charger: ExitBootServices shutdown %r\n", Status));
+  ChargerPrepareForOsHandoff(&mCharger);
 }
 
 STATIC EFI_STATUS EFIAPI

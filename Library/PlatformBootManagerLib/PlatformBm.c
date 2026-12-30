@@ -495,6 +495,226 @@ SetCpuCoreDivider (
   }
 }
 
+/**
+  Pre-boot battery protection helpers (GT-I9100 / ChargerDxe).
+**/
+STATIC
+BOOLEAN
+BatteryStateNeedsProtectionGate (
+  IN CONST EXYNOS_CHARGER_STATE  *State
+  )
+{
+  if (!State->BatteryPresent || !State->VoltageValid) {
+    return FALSE;
+  }
+  if (State->Critical || State->Emergency) {
+    return TRUE;
+  }
+  if (State->Millivolts < EXYNOS_CHARGER_GATE_HOLD_MV) {
+    return TRUE;
+  }
+  if (State->SocValid && (State->Percent <= 5) &&
+      (State->Millivolts < EXYNOS_CHARGER_GATE_RELEASE_MV)) {
+    return TRUE;
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+BatteryStateRecovered (
+  IN CONST EXYNOS_CHARGER_STATE  *State
+  )
+{
+  if (!State->BatteryPresent || !State->VoltageValid) {
+    return TRUE;
+  }
+  if (State->Critical || State->Emergency) {
+    return FALSE;
+  }
+  if (State->Millivolts < EXYNOS_CHARGER_GATE_RELEASE_MV) {
+    return FALSE;
+  }
+  if (State->SocValid && (State->Percent < EXYNOS_CHARGER_GATE_RELEASE_PCT)) {
+    return FALSE;
+  }
+  return TRUE;
+}
+
+STATIC
+VOID
+DrawBatteryProtectionScreen (
+  IN CONST EXYNOS_CHARGER_STATE  *State,
+  IN UINTN                       AnimPhase
+  )
+{
+  EFI_STATUS                    Status;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *Out;
+  UINTN                         Columns;
+  UINTN                         Rows;
+
+  Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
+  if (EFI_ERROR (Status)) {
+    Gop = NULL;
+  }
+  DrawOfflineChargingScreen (Gop, State, AnimPhase);
+
+  Out = gST->ConOut;
+  if (Out == NULL) {
+    return;
+  }
+  if (EFI_ERROR (Out->QueryMode (Out, Out->Mode->Mode, &Columns, &Rows)) ||
+      Columns < 32 || Rows < 8) {
+    return;
+  }
+  Out->SetAttribute (Out, EFI_TEXT_ATTR (EFI_LIGHTGRAY, EFI_BLACK));
+  Out->SetCursorPosition (Out, (Columns - 30) / 2, Rows - 7);
+  Print (L"Battery too low - OS boot locked");
+  Out->SetCursorPosition (Out, (Columns - 30) / 2, Rows - 6);
+  if ((State->UsbType >= 1) && (State->UsbType <= 5)) {
+    Print (L"Charging... wait for recovery ");
+  } else {
+    Print (L"Connect charger / powering off ");
+  }
+}
+
+/**
+  Block OS startup until a critically low battery has recovered above the
+  hysteresis release threshold.  If the charger is not connected (or the
+  battery is in the emergency range and still not charging), power off using
+  the PMIC PS_HOLD path instead of letting the OS boot and deep-discharge the
+  cell.  Boards without ChargerDxe (QEMU) silently skip this gate.
+**/
+STATIC
+VOID
+RunBatteryProtectionGate (
+  VOID
+  )
+{
+  EFI_STATUS                    Status;
+  EXYNOS_CHARGER_PROTOCOL       *Charger;
+  EXYNOS_CHARGER_STATE          State;
+  EFI_EVENT                     TickEvent = NULL;
+  UINTN                         EventIdx;
+  UINTN                         AnimPhase = 0;
+  UINTN                         RecoveredTicks = 0;
+  UINTN                         UnpluggedTicks = 0;
+  UINTN                         InvalidTicks = 0;
+  UINTN                         Wait;
+  UINT32                        SavedDivCpu0;
+  BOOLEAN                       WasUnplugged = FALSE;
+
+  Status = gBS->LocateProtocol (&gExynosChargerProtocolGuid, NULL, (VOID **)&Charger);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+  //
+  // ChargerDxe polls on a 1 s timer.  Make sure its first sample has
+  // landed before deciding whether the battery is safe to boot; otherwise
+  // BDS could race ahead of the first poll and skip the gate.
+  //
+  ZeroMem (&State, sizeof (State));
+  for (Wait = 0; Wait < 20; Wait++) {
+    Status = Charger->GetState (Charger, &State);
+    if (EFI_ERROR (Status) || State.Polled || (State.ChipAddress == 0)) {
+      break;
+    }
+    gBS->Stall (100000);  // 100 ms
+  }
+  if (EFI_ERROR (Status) || !BatteryStateNeedsProtectionGate (&State)) {
+    return;
+  }
+
+  DEBUG ((DEBUG_ERROR,
+          "BatteryGate: LOW battery at boot (%u mV %u%% crit=%u emerg=%u) - holding OS boot\n",
+          State.Millivolts, State.Percent, State.Critical, State.Emergency));
+
+  gBS->SetWatchdogTimer (0, 0, 0, NULL);
+  gBS->CreateEvent (EVT_TIMER, 0, NULL, NULL, &TickEvent);
+
+  SavedDivCpu0 = MmioRead32 (EXYNOS4_CLK_DIV_CPU0);
+  SetCpuCoreDivider ((SavedDivCpu0 & ~0x7u) | 5u);
+
+  for (;;) {
+    ZeroMem (&State, sizeof (State));
+    if (EFI_ERROR (Charger->GetState (Charger, &State))) {
+      break;
+    }
+
+    if (State.BatteryPresent && State.VoltageValid) {
+      InvalidTicks = 0;
+    } else {
+      InvalidTicks++;
+      if (InvalidTicks >= 20) {
+        // Gauge/battery not readable for 10 s: do not brick the device in a
+        // permanent pre-boot loop; let the OS driver try to recover it.
+        DEBUG ((DEBUG_ERROR, "BatteryGate: invalid battery state, allowing boot\n"));
+        break;
+      }
+    }
+
+    if (State.BatteryPresent && State.VoltageValid && BatteryStateRecovered (&State)) {
+      RecoveredTicks++;
+      if (RecoveredTicks >= 3) {
+        DEBUG ((DEBUG_ERROR,
+                "BatteryGate: recovered (%u mV %u%%), allowing OS boot\n",
+                State.Millivolts, State.Percent));
+        break;
+      }
+    } else {
+      RecoveredTicks = 0;
+    }
+
+    if ((State.UsbType >= 1) && (State.UsbType <= 5)) {
+      UnpluggedTicks = 0;
+      WasUnplugged = FALSE;
+    } else {
+      UnpluggedTicks++;
+      if (!WasUnplugged) {
+        WasUnplugged = TRUE;
+        DEBUG ((DEBUG_ERROR, "BatteryGate: charger removed while battery low\n"));
+      }
+    }
+
+    //
+    // Native UEFI action: hold and charge when a charger is present; power
+    // off instead of booting when there is no charger and the battery is
+    // critically/emergency low, or if an emergency battery still cannot
+    // charge after 15 s even with a cable attached (bad source/thermal).
+    //
+    if (((UnpluggedTicks >= 2) &&
+         (State.Emergency ||
+          (State.SocValid && (State.Percent <= 2)) ||
+          (State.VoltageValid && (State.Millivolts <= 3300)))) ||
+        ((UnpluggedTicks >= 10) && !State.Charging) ||
+        (State.Emergency && !State.Charging && (State.EmergencySeconds >= 15))) {
+      DEBUG ((DEBUG_ERROR,
+              "BatteryGate: critically low and not charging (%u mV %u%% emerg=%u) - powering off\n",
+              State.Millivolts, State.Percent, State.Emergency));
+      DrawBatteryProtectionScreen (&State, AnimPhase);
+      gBS->Stall (500000);
+      if (TickEvent != NULL) {
+        gBS->CloseEvent (TickEvent);
+      }
+      gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
+    }
+
+    DrawBatteryProtectionScreen (&State, AnimPhase++);
+    if (TickEvent != NULL) {
+      gBS->SetTimer (TickEvent, TimerRelative, 5000000);  // 500 ms
+      gBS->WaitForEvent (1, &TickEvent, &EventIdx);
+    } else {
+      gBS->Stall (500000);
+    }
+  }
+
+  if (TickEvent != NULL) {
+    gBS->CloseEvent (TickEvent);
+  }
+  SetCpuCoreDivider (SavedDivCpu0);
+}
+
 STATIC
 VOID
 RunOfflineCharging (
@@ -556,20 +776,30 @@ RunOfflineCharging (
         IdleTicks = 0;
         PaintScreen (0);
       } else if ((Key.ScanCode == SCAN_ESC) || (Key.UnicodeChar == CHAR_CARRIAGE_RETURN)) {
-        DEBUG ((DEBUG_INFO, "OfflineCharging: boot requested by user\n"));
-        PaintScreen (0);
-        if (gST->ConOut != NULL) {
-          gST->ConOut->ClearScreen (gST->ConOut);
+        if ((State.ChipAddress != 0) && !State.Polled) {
+          DEBUG ((DEBUG_INFO, "OfflineCharging: boot blocked, charger poll pending\n"));
+          IdleTicks = 0;
+        } else if (!BatteryStateRecovered (&State)) {
+          DEBUG ((DEBUG_INFO,
+                  "OfflineCharging: boot blocked, battery too low (%u mV %u%% crit=%u emerg=%u)\n",
+                  State.Millivolts, State.Percent, State.Critical, State.Emergency));
+          IdleTicks = 0;
+        } else {
+          DEBUG ((DEBUG_INFO, "OfflineCharging: boot requested by user\n"));
+          PaintScreen (0);
+          if (gST->ConOut != NULL) {
+            gST->ConOut->ClearScreen (gST->ConOut);
+          }
+          if (TickEvent != NULL) {
+            gBS->CloseEvent (TickEvent);
+          }
+          MmioWrite32 (EXYNOS4_PMU_INFORM2, 0);
+          SetCpuCoreDivider (SavedDivCpu0);
+          if (Backlight != NULL) {
+            Backlight->SetBrightness (Backlight, 70);
+          }
+          return;
         }
-        if (TickEvent != NULL) {
-          gBS->CloseEvent (TickEvent);
-        }
-        MmioWrite32 (EXYNOS4_PMU_INFORM2, 0);
-        SetCpuCoreDivider (SavedDivCpu0);
-        if (Backlight != NULL) {
-          Backlight->SetBrightness (Backlight, 70);
-        }
-        return;
       } else {
         IdleTicks = 0;
       }
@@ -666,6 +896,13 @@ PlatformBootManagerAfterConsole (
   if (IsOfflineChargingBoot ()) {
     RunOfflineCharging ();
   }
+
+  //
+  // Pre-boot battery protection: hold OS boot until a low/critical battery
+  // recovers with a charger, or power off when critically low without one.
+  // No-op on boards without ChargerDxe (QEMU) or with a healthy battery.
+  //
+  RunBatteryProtectionGate ();
 
   //
   // Show the splash.  Must come after ConnectAll(): BootLogoEnableLogo()

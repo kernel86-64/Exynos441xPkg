@@ -17,8 +17,10 @@
 
 #define EFI_ACPI_CSRT_REVISION  0
 
-#define CSRT_RD_TYPE_TIMER     2
-#define CSRT_RD_SUBTYPE_TIMER  0
+#define CSRT_RD_TYPE_INTERRUPT             1
+#define CSRT_RD_SUBTYPE_INTERRUPT_CTRL     1
+#define CSRT_RD_TYPE_TIMER                 2
+#define CSRT_RD_SUBTYPE_TIMER              0
 
 #pragma pack (1)
 //
@@ -51,16 +53,25 @@ typedef struct {
 
 typedef struct {
   EXYNOS_CSRT_RESOURCE_DESCRIPTOR_HEADER  Header;
+  UINT32                                  GicdBase;
+  UINT32                                  GiccBase;
+  UINT32                                  CpuStride;
+  UINT32                                  MaxCpus;
+} EXYNOS_GIC_CSRT_DESC;
+
+typedef struct {
+  EXYNOS_CSRT_RESOURCE_DESCRIPTOR_HEADER  Header;
   UINT32                                  BaseAddress;
   UINT32                                  Size;
   UINT32                                  Frequency;
   UINT32                                  ComparatorGsi;
 } EXYNOS_MCT_CSRT_TIMER;
 
-#ifdef BOARD_I9100
+#if defined(BOARD_I9100) || defined(SMDKC210_QEMU)
 typedef struct {
   EXYNOS_CSRT_RESOURCE_GROUP_HEADER  Header;
   EXYNOS_MCT_CSRT_SHARED_INFO        SharedInfo;
+  EXYNOS_GIC_CSRT_DESC               Gic;
   EXYNOS_MCT_CSRT_TIMER              Timer;
 } EXYNOS_CSRT_MCT_GROUP;
 
@@ -80,7 +91,7 @@ EXYNOS_CSRT  Csrt = {
   EXYNOS_ACPI_HEADER (EFI_ACPI_5_0_CORE_SYSTEM_RESOURCE_TABLE_SIGNATURE,
                       EXYNOS_CSRT,
                       EFI_ACPI_CSRT_REVISION),
-#ifdef BOARD_I9100
+#if defined(BOARD_I9100) || defined(SMDKC210_QEMU)
   {
     {
       sizeof (EXYNOS_CSRT_MCT_GROUP),
@@ -96,6 +107,18 @@ EXYNOS_CSRT  Csrt = {
       1,                                      // Version
       OS_LOG_BASE,                            // 0x5E900000
       OS_LOG_SIZE                             // 0x00080000
+    },
+    {
+      {
+        sizeof (EXYNOS_GIC_CSRT_DESC),
+        CSRT_RD_TYPE_INTERRUPT,
+        CSRT_RD_SUBTYPE_INTERRUPT_CTRL,
+        0                                     // Uid
+      },
+      EXYNOS_GICD_BASE,                       // 0x10490000
+      EXYNOS_GICC_BASE,                       // 0x10480000
+      0x00008000,                             // Per-CPU GICC/GICD stride on Exynos 4210
+      2                                       // Dual-core Cortex-A9
     },
     {
       {

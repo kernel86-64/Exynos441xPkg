@@ -78,6 +78,31 @@ Discover (
   UINT32  Height = PcdGet32 (PcdFrameBufferHeight);
   UINT32  Bytes  = PcdGet32 (PcdFrameBufferPixelBpp) / 8;
 
+#ifdef SMDKC210_QEMU
+  // QEMU smdkc210 boots directly into UEFI without SBL initializing FIMD0.
+  // Program FIMD0 window 0 to a 480x800x32 framebuffer at 0x5EC00000 so
+  // SimpleFbDxe publishes GOP and QEMU displays the framebuffer.
+  if ((Vidcon & (VIDCON0_ENVID | VIDCON0_ENVID_F)) == 0) {
+    UINT32  FbBase = 0x5EC00000;
+    UINT32  W      = 480;
+    UINT32  H      = 800;
+    UINT32  Stride = W * 4;
+    UINT32  FbEnd  = FbBase + (Stride * H);
+
+    MmioWrite32 (Fimd + S3C_VIDTCON2, ((H - 1) << 11) | (W - 1));
+    MmioWrite32 (Fimd + 0x0040, 0);
+    MmioWrite32 (Fimd + 0x0044, (((W - 1) & 0x7FF) << 11) | ((H - 1) & 0x7FF));
+    MmioWrite32 (Fimd + 0x0048, W * H);
+    MmioWrite32 (Fimd + WIN_START_REG (0), FbBase);
+    MmioWrite32 (Fimd + WIN_END_REG (0), FbEnd);
+    MmioWrite32 (Fimd + 0x0100, Stride);
+    MmioWrite32 (Fimd + 0x0034, 1);
+    MmioWrite32 (Fimd + S3C_WINCON (0), WINCON_ENWIN | (0xDu << 2));
+    MmioWrite32 (Fimd + S3C_VIDCON0, VIDCON0_ENVID | VIDCON0_ENVID_F);
+    Vidcon = MmioRead32 (Fimd + S3C_VIDCON0);
+  }
+#endif
+
   // Panel timing programmed by the bootloader: LINEVAL/HOZVAL are "size - 1".
   if ((Vidcon & (VIDCON0_ENVID | VIDCON0_ENVID_F)) != 0) {
     UINT32  Vidtcon2 = MmioRead32 (Fimd + S3C_VIDTCON2);

@@ -30,6 +30,41 @@
 
 MpParkStart:
   cpsid   aif
+
+  // Cortex-A9 TRM: after cold core reset, L1 D-cache tag RAM holds random
+  // state.  Disable caches/MMU/branch predictor, invalidate I-cache, BP, TLB,
+  // and all 4 ways x 256 sets of L1 D-cache (DCISW) BEFORE setting ACTLR.SMP!
+  mrc     p15, 0, r0, c1, c0, 0
+  bic     r0, r0, #(1 << 12)     // I = 0
+  bic     r0, r0, #(1 << 11)     // Z = 0
+  bic     r0, r0, #(1 << 2)      // C = 0
+  bic     r0, r0, #(1 << 0)      // M = 0
+  mcr     p15, 0, r0, c1, c0, 0
+  isb
+
+  mov     r0, #0
+  mcr     p15, 0, r0, c7, c5, 0  // ICIALLU
+  mcr     p15, 0, r0, c7, c5, 6  // BPIALL
+  mcr     p15, 0, r0, c8, c7, 0  // TLBIALL
+  mcr     p15, 2, r0, c0, c0, 0  // CSSELR = L1 Data cache (level 0)
+  isb
+
+  mov     r1, #0                 // way = 0..3
+1:
+  mov     r2, #0                 // set = 0..255
+2:
+  lsl     r0, r1, #30
+  orr     r0, r0, r2, lsl #5
+  mcr     p15, 0, r0, c7, c6, 2  // DCISW (invalidate by set/way)
+  add     r2, r2, #1
+  cmp     r2, #256
+  blt     2b
+  add     r1, r1, #1
+  cmp     r1, #4
+  blt     1b
+  dsb
+  isb
+
   mrc     p15, 0, r4, c0, c0, 5
   and     r5, r4, #0xFF
   adr     r6, MpParkLiterals
@@ -38,11 +73,19 @@ MpParkStart:
   ldr     r9, [r6, #8]
   ldr     r11, [r6, #12]
   mla     r8, r5, r11, r8
+  mla     r9, r5, r11, r9
   add     r7, r7, r5, lsl #12
 
   mrc     p15, 0, r0, c1, c0, 1
-  orr     r0, r0, #(1 << 6)
+  orr     r0, r0, #((1 << 6) | (1 << 0))
   mcr     p15, 0, r0, c1, c0, 1
+  // Cortex-A9 r2p1 SMP errata (742230 | 743622 | 751472) on CP15 c15, c0, 1
+  mrc     p15, 0, r0, c15, c0, 1
+  orr     r0, r0, #(1 << 22)
+  orr     r0, r0, #(1 << 11)
+  orr     r0, r0, #(1 << 4)
+  mcr     p15, 0, r0, c15, c0, 1
+  dsb
   isb
 
   str     r4, [r7, #FW_MPIDR]

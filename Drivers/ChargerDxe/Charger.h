@@ -25,12 +25,24 @@ typedef struct {
   BOOLEAN               Stopped;
   BOOLEAN               Fault;
   BOOLEAN               WarmThrottle;
+  BOOLEAN               ChargeAllowed;
+  BOOLEAN               ChargeSourceOk;
   UINT8                 CurrentCode;
   UINT32                ChargeSeconds;
+  //
+  // Internal debounce/hysteresis counters for the protection latch.
+  //
+  UINT32                LowTicks;
+  UINT32                LowReleaseTicks;
+  UINT32                CriticalTicks;
+  UINT32                CriticalReleaseTicks;
+  UINT32                EmergencyTicks;
+  UINT32                EmergencyReleaseTicks;
 } CHARGER;
 
 EFI_STATUS ChargerDetect(CHARGER *Charger);
 EFI_STATUS ChargerStop(CHARGER *Charger);
+EFI_STATUS ChargerPrepareForOsHandoff(CHARGER *Charger);
 VOID ChargerPoll(CHARGER *Charger);
 
 #endif

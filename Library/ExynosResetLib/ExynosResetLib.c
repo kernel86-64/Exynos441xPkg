@@ -16,6 +16,7 @@
 
 #include <Uefi.h>
 #include <Library/BaseLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
 #include <Library/IoLib.h>
@@ -30,6 +31,7 @@
 #define EXYNOS_PMU_INFORM3          0x080C
 #define EXYNOS_PMU_PS_HOLD_CONTROL  0x330C
 #define PS_HOLD_DATA_HIGH           BIT8
+#define EXYNOS4_DRAM_BASE           0x40000000U
 
 //
 // sec-reboot.c: the INFORM2 magic skips the LP charging screen, INFORM3
@@ -102,6 +104,20 @@ DoSwReset (
 {
   UINTN  PmuBase = (mPmuBase != 0) ? mPmuBase : (UINTN)PcdGet32 (PcdPmuBaseAddress);
 
+#ifdef BOARD_I9100
+  //
+  // GT-I9100 S-Boot v3.1 keeps the reboot/upload magic in the first word of
+  // DRAM (0x40000000) and reads it after a software reset.  A normal Linux
+  // reboot clears that word in sec_debug_reboot_handler(); if UEFI leaves a
+  // non-zero value there (e.g. Windows/UEFI data at DRAM base), S-Boot
+  // enters "POWER RESET or UNKNOWN UPLOAD MODE" instead of booting.
+  // Clear it before the SoC reset and make sure the store reaches DRAM.
+  //
+  if ((Mode == REBOOT_MODE_NONE) && !EfiAtRuntime ()) {
+    *(volatile UINT32 *)(UINTN)EXYNOS4_DRAM_BASE = 0;
+    WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)EXYNOS4_DRAM_BASE, sizeof (UINT32));
+  }
+#endif
   MmioWrite32 (PmuBase + EXYNOS_PMU_INFORM2, INFORM2_NO_LPM);
 #ifdef BOARD_I9100
   // GT-I9100 SBL treats 0x12345670 as UNKNOWN UPLOAD MODE; normal reboot expects 0.

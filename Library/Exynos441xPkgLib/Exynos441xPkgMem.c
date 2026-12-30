@@ -62,6 +62,7 @@ CarveReservedRange (
   ResourceAttributes = (
                         EFI_RESOURCE_ATTRIBUTE_PRESENT |
                         EFI_RESOURCE_ATTRIBUTE_INITIALIZED |
+                        EFI_RESOURCE_ATTRIBUTE_UNCACHEABLE |
                         EFI_RESOURCE_ATTRIBUTE_WRITE_COMBINEABLE |
                         EFI_RESOURCE_ATTRIBUTE_WRITE_THROUGH_CACHEABLE |
                         EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE |
@@ -250,6 +251,7 @@ ArmPlatformGetVirtualMemoryMap (
     ResourceAttributes = (
                           EFI_RESOURCE_ATTRIBUTE_PRESENT |
                           EFI_RESOURCE_ATTRIBUTE_INITIALIZED |
+                          EFI_RESOURCE_ATTRIBUTE_UNCACHEABLE |
                           EFI_RESOURCE_ATTRIBUTE_WRITE_COMBINEABLE |
                           EFI_RESOURCE_ATTRIBUTE_WRITE_THROUGH_CACHEABLE |
                           EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE |
